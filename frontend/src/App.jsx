@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { io } from 'socket.io-client';
 import './App.css';
-import { supabase } from './supabaseClient';
+import { supabase, isSupabaseConfigured } from './supabaseClient';
 import Auth from './Auth';
 import UpdatePassword from './UpdatePassword';
 import photoboothLogo from './assets/photoboothlogo.png';
@@ -121,6 +122,7 @@ const getTextStyleOptions = (t, scale = 1) => {
 
 function App() {
   const [session, setSession] = useState(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(() => isSupabaseConfigured);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
   const isDefaultTemplateName = (name, config) => (config.defaultTemplateList || []).includes(name);
   const isCustomTemplateName = (name, config) => !isDefaultTemplateName(name, config);
@@ -129,7 +131,6 @@ function App() {
   const WORD_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72, 96, 144];
   const DEFAULT_COLORS = ['#000000', '#FFFFFF', '#FF0000', '#00FF00', '#0000FF', '#FFFF00', '#00FFFF', '#FF00FF', '#808080', '#C0C0C0'];
   
-  const [recentColors, setRecentColors] = useState([]);
   const [templateColors, setTemplateColors] = useState([]);
   const DEFAULT_GRADIENTS = [
       { c1: '#ff9a9e', c2: '#fecfef' }, { c1: '#a18cd1', c2: '#fbc2eb' }, { c1: '#ff0844', c2: '#ffb199' }, { c1: '#4facfe', c2: '#00f2fe' }
@@ -142,6 +143,17 @@ function App() {
   const [showInstructions, setShowInstructions] = useState(false);
   const [isDeveloperMode, setIsDeveloperMode] = useState(false);
   const [headerClicks, setHeaderClicks] = useState(0);
+  
+  // Admin Mode - detected from URL parameter ?admin=true
+  const [isAdminMode] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('admin') === 'true';
+    }
+    return false;
+  });
+
+  const isPrivileged = isAdminMode || isDeveloperMode;
 
   // Live Booth Mode State
   const [recentPhotos, setRecentPhotos] = useState([]);
@@ -164,6 +176,12 @@ function App() {
   const [enabledDefaultTemplates, setEnabledDefaultTemplates] = useState([]);
   const [cameraFolderPath, setCameraFolderPath] = useState('');
   const [appConfig, setAppConfig] = useState({});
+  const [toast, setToast] = useState(null); // {message, type: 'success'|'error'}
+
+  const showToast = (message, type = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 4000);
+  };
 
   // Web-based Folder Browser State
   const [showFolderModal, setShowFolderModal] = useState(false);
@@ -172,23 +190,24 @@ function App() {
 
   // Template Setup Mode State
   const [selectedTemplateForEditing, setSelectedTemplateForEditing] = useState(null);
-  const [selectionBoxes, setSelectionBoxes] = useState([]);
-  const [currentBox, setCurrentBox] = useState(null);
+  const [selectionBoxes, setSelectionBoxes] = useState([]); // Stored as percentages: {x, y, width, height, borderWidth, borderColor, borderStyle}
+  const [currentBox, setCurrentBox] = useState(null); // Current drawing box in percentages
   const [isDrawing, setIsDrawing] = useState(false);
-  const [startPoint, setStartPoint] = useState({ x: 0, y: 0 });
+  const [startPoint, setStartPoint] = useState({ x: 0, y: 0 }); // Start point in percentages
   const [setupTexts, setSetupTexts] = useState([]);
   const templateImageRef = useRef(null);
   const lastPhotoNameRef = useRef(null);
-  const lastUpdateRef = useRef(null); // Ref to track overall session updates
+  const lastUpdateRef = useRef(null);
   const dragRef = useRef({ isDragging: false, index: -1, startX: 0, startY: 0, startPos: {x:50, y:50} });
 
   const [selectedTextIndex, setSelectedTextIndex] = useState(null);
   const textDragRef = useRef({ isDragging: false, index: -1 });
   const [editorZoom, setEditorZoom] = useState(1);
   const [setupTemplateDims, setSetupTemplateDims] = useState({ width: 1000, height: 1000 });
-  const [activeEditorTab, setActiveEditorTab] = useState('format'); // 'format', 'effects'
+  const [activeEditorTab, setActiveEditorTab] = useState('areas'); // Default to 'areas' tab
   const [expandedEffect, setExpandedEffect] = useState(null);
-  const [editorTool, setEditorTool] = useState('move'); // 'move', 'draw', 'shapes'
+  const [editorTool, setEditorTool] = useState('draw'); // Unified tool: draw on empty space, move/resize existing boxes
+  const [editorLoadKey, setEditorLoadKey] = useState(0); // forces template reload -> onLoad repopulates areas
   const [isTextDragging, setIsTextDragging] = useState(false);
   const [showGridLines, setShowGridLines] = useState(true);
   const [snapLines, setSnapLines] = useState([]);
@@ -201,6 +220,15 @@ function App() {
   });
   const [setupShapes, setSetupShapes] = useState([]);
   const [selectedShapeIndex, setSelectedShapeIndex] = useState(null);
+  const [selectedBoxIndex, setSelectedBoxIndex] = useState(null);
+  
+  // New state for photo area interactions
+  const [draggingBoxIndex, setDraggingBoxIndex] = useState(null); // Index of box being dragged
+  const dragBoxRef = useRef({ startX: 0, startY: 0, startBoxX: 0, startBoxY: 0 });
+  const [resizingBoxIndex, setResizingBoxIndex] = useState(null); // Index of box being resized
+  const [resizeHandle, setResizeHandle] = useState(null); // Which handle: 'tl', 'tr', 'bl', 'br', 't', 'b', 'l', 'r'
+  const resizeRef = useRef({ startX: 0, startY: 0, startBox: null });
+  
   const shapeDragRef = useRef({ isDragging: false, index: -1, offsetX: 0, offsetY: 0 });
   const transformRef = useRef({ isTransforming: false, type: null, itemType: null, index: -1, startX: 0, startY: 0, startW: 0, startH: 0, startXPos: 0, startYPos: 0, startRotation: 0, centerX: 0, centerY: 0 });
 
@@ -213,26 +241,75 @@ function App() {
 
   // --- Auth State Change Listener ---
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-    });
+    if (!supabase) {
+      // Misconfigured backend: Auth renders a setup screen instead of a form,
+      // and there is no session to wait for.
+      return;
+    }
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (_event === 'PASSWORD_RECOVERY') {
+    let active = true;
+
+    supabase.auth.getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          console.error('Failed to restore session:', error);
+        }
+        setSession(data?.session ?? null);
+      })
+      .catch((error) => {
+        console.error('Failed to restore session:', error);
+      })
+      .finally(() => {
+        if (active) setIsAuthLoading(false);
+      });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!active) return;
+
+      if (event === 'PASSWORD_RECOVERY') {
+        // Only ever enter the recovery flow. updateUser() fires SIGNED_IN
+        // afterwards, and clearing the flag here would bounce the user back
+        // to this screen.
         setIsPasswordRecovery(true);
       }
-      setSession(session);
+
+      if (event === 'SIGNED_OUT' || !nextSession) {
+        setIsPasswordRecovery(false);
+      }
+
+      setSession(nextSession ?? null);
+      setIsAuthLoading(false);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
+
+  const handleSignOut = async () => {
+    if (isProcessing) return;
+    setIsProcessing(true);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      setIsPasswordRecovery(false);
+      resetSession();
+    } catch (error) {
+      console.error('Failed to sign out:', error);
+      alert('Sign out failed. Please try again.');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
 
   // --- Main Effect Hook ---
   useEffect(() => {
     const fetchInitialData = async () => {
       try {
         // Fetch Printers
-        const printerRes = await fetch(`${BACKEND_URL}/api/printers`);
+        const printerRes = await apiFetch(`${BACKEND_URL}/api/printers`);
         if (printerRes.ok) {
           const printerList = await printerRes.json();
           setPrinters(printerList);
@@ -242,9 +319,10 @@ function App() {
         }
 
         // Fetch Templates
-        const templateRes = await fetch(`${BACKEND_URL}/api/templates`);
+        let templateList = [];
+        const templateRes = await apiFetch(`${BACKEND_URL}/api/templates`);
         if (templateRes.ok) {
-          const templateList = await templateRes.json();
+          templateList = await templateRes.json();
           setTemplates(templateList);
           if (templateList.length > 0) {
             setActiveTemplate(templateList[0]);
@@ -252,7 +330,7 @@ function App() {
         }
 
         // Fetch App Configuration (including camera folder path)
-        const configRes = await fetch(`${BACKEND_URL}/api/config`);
+        const configRes = await apiFetch(`${BACKEND_URL}/api/config`);
         if (configRes.ok) {
           const config = await configRes.json();
           setAppConfig(config);
@@ -271,39 +349,100 @@ function App() {
 
     fetchInitialData();
 
-    const getAssetUrl = (type, name) => {
-      return `${BACKEND_URL}/${type}s/${name}`;
+    // Real-time photo updates via Socket.io (with polling fallback)
+    const socketRef = { current: null };
+    const pollIntervalRef = { current: null };
+
+    const updateRecentPhotos = (newPhoto) => {
+      if (!newPhoto) return;
+      setRecentPhotos(prev => {
+        const filtered = prev.filter(p => p.name !== newPhoto);
+        const photoData = {
+          name: newPhoto,
+          path: newPhoto,
+          timestamp: Date.now()
+        };
+        return [photoData, ...filtered];
+      });
+      setHighlightedPhoto(newPhoto);
+      lastPhotoNameRef.current = newPhoto;
+      lastUpdateRef.current = Date.now();
     };
 
-    // Poll for new photos
-    const pollNewPhoto = async () => {
-      try {
-        const res = await fetch(`${BACKEND_URL}/api/latest-photo?_t=${Date.now()}`, { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.lastUpdate !== lastUpdateRef.current) {
-             lastUpdateRef.current = data.lastUpdate;
-             setRecentPhotos(data.recent || []);
-             
-             if (data.recent && data.recent.length > 0) {
-                 const topName = data.recent[0].name;
-                 if (topName !== lastPhotoNameRef.current || data.recent[0].timestamp) {
-                     // Triggers highlight if it's a new name OR an overwritten file
-                     lastPhotoNameRef.current = topName;
-                     setHighlightedPhoto(topName);
-                 }
-             }
+    const startPolling = () => {
+      if (pollIntervalRef.current) return;
+      const pollNewPhoto = async () => {
+        try {
+          const adminParam = isAdminMode ? '&admin=true' : '';
+          const res = await fetch(`${BACKEND_URL}/api/latest-photo?_t=${Date.now()}${adminParam}`, { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.lastUpdate !== lastUpdateRef.current) {
+              lastUpdateRef.current = data.lastUpdate;
+              if (data.recent && data.recent.length > 0) {
+                const merged = [...data.recent];
+                setRecentPhotos(() => merged);
+                // keep any not in backend? none
+                lastPhotoNameRef.current = data.recent[0].name;
+              }
+            }
           }
+} catch {
+          // Ignore polling errors
         }
-      } catch (error) {
-        // Ignore polling errors
+      };
+      pollIntervalRef.current = setInterval(pollNewPhoto, 2000);
+    };
+
+    const stopPolling = () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
       }
     };
 
-    const intervalId = setInterval(pollNewPhoto, 2000);
+    // Initialize Socket.io
+    const socket = io(BACKEND_URL, {
+      transports: ['polling', 'websocket'], // Try polling first for stability
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1000,
+      timeout: 10000,
+      autoConnect: true,
+      query: { admin: isAdminMode ? 'true' : 'false' }
+    });
 
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      console.log('Socket.io connected for real-time photo updates');
+      stopPolling(); // Stop polling when socket connects
+    });
+
+    socket.on('NEW_PHOTO', (data) => {
+      updateRecentPhotos(data.name);
+    });
+
+    socket.on('disconnect', (reason) => {
+      console.warn('Socket.io disconnected:', reason);
+      // Start polling as fallback when disconnected
+      if (reason !== 'io client disconnect') {
+        startPolling();
+      }
+    });
+
+    socket.on('connect_error', (error) => {
+      console.error('Socket.io connection error:', error.message);
+      startPolling(); // Fallback to polling on connection error
+    });
+
+    // Cleanup
     return () => {
-      clearInterval(intervalId);
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+        socketRef.current = null;
+      }
+      stopPolling();
     };
   }, [mode, session]); // Re-run effect if mode or session changes
 
@@ -324,7 +463,8 @@ function App() {
             const startPos = dragRef.current.startPos;
             newPos[dragRef.current.index] = {
                 x: Math.max(0, Math.min(100, startPos.x - deltaX * sensitivity)),
-                y: Math.max(0, Math.min(100, startPos.y - deltaY * sensitivity))
+                y: Math.max(0, Math.min(100, startPos.y - deltaY * sensitivity)),
+                scale: startPos.scale || 1
             };
             return newPos;
         });
@@ -377,11 +517,77 @@ function App() {
   // Helper to get the correct asset URL based on environment
   const getAssetUrl = (type, item) => {
     const isDefault = type === 'template' && isDefaultTemplateName(item, appConfig);
+    if (type === 'photo') {
+      const name = typeof item === 'object' ? item.name : item;
+      const ts = typeof item === 'object' ? (item.timestamp || '') : '';
+      return `${BACKEND_URL}/thumbnails/${name}?t=${ts}`;
+    }
     if (item && typeof item === 'object') {
       return `${BACKEND_URL}/photos/${item.name}?t=${item.timestamp || ''}`;
     }
     const folder = isDefault ? 'defaults' : `${type}s`;
     return `${BACKEND_URL}/${folder}/${item}`;
+  };
+
+  // Original full-resolution URL (kept as fallback and used for composite mapping)
+  const getPhotoOriginalUrl = (item) => {
+    const name = typeof item === 'object' ? item.name : item;
+    const ts = typeof item === 'object' ? (item.timestamp || '') : '';
+    return `${BACKEND_URL}/photos/${name}?t=${ts}`;
+  };
+
+  const handleThumbError = (e, item) => {
+    // Fall back to the full-resolution original if the thumbnail is missing/failed
+    e.target.src = getPhotoOriginalUrl(item);
+    e.target.onerror = null;
+  };
+
+  // Convert a stored area (percent when <=100, legacy pixels when >100) to CSS percentages
+  const areaCss = (area, dims) => {
+    const toCss = (val, dim) => (val > 100 ? `${Math.round((val / dim) * 100)}%` : `${Math.round(val)}%`);
+    return {
+      left: toCss(area.x, dims.width),
+      top: toCss(area.y, dims.height),
+      width: toCss(area.width, dims.width),
+      height: toCss(area.height, dims.height)
+    };
+  };
+
+  // Wheel zoom / crop inside a slot (clamped 1x - 4x)
+  const handleSlotWheel = (e, idx) => {
+    e.preventDefault();
+    setPhotoPositions(prev => {
+      const next = [...prev];
+      const p = next[idx] || { x: 50, y: 50, scale: 1 };
+      p.scale = Math.min(4, Math.max(1, Number(((p.scale || 1) - Math.sign(e.deltaY) * 0.25).toFixed(2))));
+      return next;
+    });
+  };
+
+  // Render just the guest photo inside a slot (parent provides size + drag/zoom handlers)
+  const renderSlotContent = (photoItem, pos) => {
+    const position = pos || { x: 50, y: 50, scale: 1 };
+    const photoUrl = getAssetUrl('photo', photoItem);
+    return (
+      <img
+        src={photoUrl}
+        style={{
+          width: '100%', height: '100%',
+          objectFit: 'cover', objectPosition: `${position.x}% ${position.y}%`,
+          transform: `scale(${position.scale || 1})`, transformOrigin: 'center center',
+          pointerEvents: 'none', display: 'block', boxSizing: 'border-box'
+        }}
+        alt="Guest"
+        onError={(e) => handleThumbError(e, photoItem)}
+      />
+    );
+  };
+
+  // Helper for API calls with admin parameter
+  const apiFetch = (url, options = {}) => {
+    const separator = url.includes('?') ? '&' : '?';
+    const privilegeParam = isAdminMode ? 'admin=true' : isDeveloperMode ? 'dev=true' : '';
+    return fetch(`${url}${privilegeParam ? `${separator}${privilegeParam}` : ''}`, options);
   };
 
   // Number of areas for active template
@@ -399,15 +605,23 @@ function App() {
       // Otherwise, just reset selections for the new template
       setSelectedPhotos([]);
       setLiveTemplateBoxes([]);
+      setPhotoPositions([]);
     }
   }, [activeTemplate, availableTemplatesKey]);
 
   const togglePhotoSelection = (photoName) => {
      if (selectedPhotos.includes(photoName)) {
         setSelectedPhotos(selectedPhotos.filter(p => p !== photoName));
+        // Remove corresponding position when deselecting
+        const idx = selectedPhotos.indexOf(photoName);
+        if (idx !== -1) {
+          setPhotoPositions(prev => prev.filter((_, i) => i !== idx));
+        }
      } else {
-        if (selectedPhotos.length < requiredPhotos) {
-           setSelectedPhotos([...selectedPhotos, photoName]);
+         if (selectedPhotos.length < requiredPhotos) {
+            setSelectedPhotos([...selectedPhotos, photoName]);
+            // Initialize position for the new photo (x,y pan + scale zoom)
+            setPhotoPositions(prev => [...prev, { x: 50, y: 50, scale: 1 }]);
         } else {
            console.warn(`This template requires exactly ${requiredPhotos} photo(s).`);
         }
@@ -443,7 +657,7 @@ function App() {
     
     setIsProcessing(true);
     try {
-      const res = await fetch(`${BACKEND_URL}/api/photos/${encodeURIComponent(photoName)}`, { method: 'DELETE' });
+      const res = await apiFetch(`${BACKEND_URL}/api/photos/${encodeURIComponent(photoName)}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Failed to delete photo');
       
       setRecentPhotos(prev => prev.filter(p => p.name !== photoName));
@@ -459,7 +673,7 @@ function App() {
 
   const resetSession = async () => {
     try {
-      await fetch(`${BACKEND_URL}/api/clear-session`, { method: 'POST' });
+      await apiFetch(`${BACKEND_URL}/api/clear-session`, { method: 'POST' });
     } catch (error) {
       console.error("Failed to clear session:", error);
     }
@@ -488,7 +702,7 @@ function App() {
     };
 
     try {
-      const res = await fetch(`${BACKEND_URL}/api/print`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/print`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(printConfig),
@@ -500,9 +714,11 @@ function App() {
       }
 
       await resetSession(); // Reset the view and clear photos
+      showToast(`Print job sent (${copies} copy(ies)).`, 'success');
       console.log(`Print command sent for ${copies} copy(ies)! Ready for new images.`);
     } catch (error) {
       const errorMessage = error.message || 'An unknown error occurred.';
+      showToast(`Print failed: ${errorMessage}`, 'error');
       console.error(`Failed to print image: ${errorMessage}`, error);
     } finally {
       setIsProcessing(false);
@@ -523,7 +739,7 @@ function App() {
 
     let responseData = null;
     try {
-      const res = await fetch(`${BACKEND_URL}/api/email`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -546,9 +762,11 @@ function App() {
       }
 
       await resetSession();
+      showToast(`Email sent to ${emailAddress} and copy saved.`, 'success');
       console.log(`Email sent to ${emailAddress} and saved! Ready for new images.`);
     } catch (error) {
       const errorMessage = error.message || 'An unknown error occurred.';
+      showToast(`Email failed: ${errorMessage}`, 'error');
       console.error(`Notice: ${errorMessage}`);
       if (responseData && responseData.outputUrl) {
         await resetSession(); // Reset if user was at least prompted to save
@@ -563,7 +781,7 @@ function App() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(`${BACKEND_URL}/api/merge`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/merge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -584,8 +802,10 @@ function App() {
       document.body.removeChild(link);
 
       await resetSession();
+      showToast('Final image saved as JPG.', 'success');
       console.log('Image saved! Ready for new images.');
     } catch (error) {
+      showToast('Save as JPG failed.', 'error');
       console.error('Failed to save image.');
       console.error(error);
     } finally {
@@ -648,6 +868,7 @@ function App() {
   };
 
   const handleTextContextMenu = (e, index) => {
+    if (isDefaultTemplate && !isPrivileged) return;
     e.preventDefault();
     e.stopPropagation();
     setSelectedTextIndex(index);
@@ -693,13 +914,6 @@ function App() {
           return updated;
       });
 
-      // Add to recent colors
-      if (key === 'color' && value.match(/^#[0-9a-f]{6}$/i)) {
-          setRecentColors(prev => {
-              const newColors = [value, ...prev.filter(c => c !== value)];
-              return newColors.slice(0, 5); // Keep only the last 5
-      });
-    }
   };
 
   const handleEffectChange = (textIndex, effectName, key, value) => {
@@ -741,7 +955,7 @@ function App() {
           const scaleX = setupTemplateDims.width / imgRect.width;
           const textWidthInSVG = rect.width * scaleX;
 
-          let newX = t.x;
+          let newX;
           let leftEdgeX;
           if (oldAlign === 'center') leftEdgeX = t.x - textWidthInSVG / 2;
           else if (oldAlign === 'right') leftEdgeX = t.x - textWidthInSVG;
@@ -782,6 +996,7 @@ function App() {
   };
 
   const handleTextDragStart = (e, index) => {
+      if (isDefaultTemplate && !isPrivileged) return;
       e.stopPropagation();
       setSelectedShapeIndex(null);
       setSelectedTextIndex(index);
@@ -812,9 +1027,6 @@ function App() {
           let newX = startX + (deltaX * scaleX);
           let newY = startY + (deltaY * scaleY);
 
-          const t = setupTexts[index]; // Get current text object for alignment checks
-
-          // --- Snapping Logic ---
           const newSnapLines = [];
           const newDistanceLines = [];
           if (showGridLines) {
@@ -916,64 +1128,230 @@ function App() {
       window.addEventListener('mouseup', handleTextDragEnd);
   };
   // --- Template Setup Mode Handlers ---
-  const getCoords = (e) => {
+  // Get mouse coordinates as percentages (0-100) relative to template image
+  const getCoordsPercent = (e) => {
     const img = templateImageRef.current;
+    if (!img) return { x: 0, y: 0 };
     const rect = img.getBoundingClientRect();
-    // The rect gives us the on-screen (zoomed) dimensions. We need to map the mouse position
-    // to a coordinate space relative to the original image dimensions.
-    return {
-      x: ((e.clientX - rect.left) / rect.width) * setupTemplateDims.width,
-      y: ((e.clientY - rect.top) / rect.height) * setupTemplateDims.height,
-    };
+    const clientX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+    const clientY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+    
+    const x = ((clientX - rect.left) / rect.width) * 100;
+    const y = ((clientY - rect.top) / rect.height) * 100;
+    
+    return { x: Math.max(0, Math.min(100, x)), y: Math.max(0, Math.min(100, y)) };
   };
 
-  const handleMouseDown = (e) => {
-    if (mode !== 'setup') return;
-    if (selectionBoxes.length >= 4) {
-      // console.warn("Maximum of 4 selection areas allowed.");
-      return;
-    }
-    if (editorTool === 'draw') setIsDrawing(true);
-    const point = getCoords(e);
+  // --- Photo Area Drawing (zoom-independent, percentage-based) ---
+  const handleBoxMouseDown = (e) => {
+    if (mode !== 'setup' || editorTool !== 'draw') return;
+    if (selectionBoxes.length >= 4) return;
+
+    const point = getCoordsPercent(e);
+    if (selectionBoxes.some((b) => point.x >= b.x && point.x <= b.x + b.width && point.y >= b.y && point.y <= b.y + b.height)) return;
+
+    setIsDrawing(true);
     setStartPoint(point);
-    setCurrentBox({ x: point.x, y: point.y, width: 0, height: 0 });
+    setCurrentBox({ x: point.x, y: point.y, width: 0, height: 0, borderWidth: 0, borderColor: '#ffffff', borderStyle: 'solid' });
   };
 
-  const handleMouseMove = (e) => {
-    if (!isDrawing || mode !== 'setup') return;
-    const currentPoint = getCoords(e);
+  const handleBoxMouseMove = (e) => {
+    if (!isDrawing || mode !== 'setup' || editorTool !== 'draw') return;
+    const currentPoint = getCoordsPercent(e);
     const newBox = {
       x: Math.min(startPoint.x, currentPoint.x),
       y: Math.min(startPoint.y, currentPoint.y),
       width: Math.abs(currentPoint.x - startPoint.x),
       height: Math.abs(currentPoint.y - startPoint.y),
+      borderWidth: 0,
+      borderColor: '#ffffff',
+      borderStyle: 'solid'
     };
     setCurrentBox(newBox);
   };
 
-  const handleMouseUp = () => {
+  const handleBoxMouseUp = () => {
     if (mode !== 'setup' || !isDrawing) return;
     setIsDrawing(false);
-    if (currentBox && currentBox.width > 10 && currentBox.height > 10) {
-      setSelectionBoxes([...selectionBoxes, currentBox]);
+    // Ignore micro-drags (< 2% width or height)
+    if (currentBox && currentBox.width >= 2 && currentBox.height >= 2) {
+      setSelectionBoxes(prev => [...prev, currentBox]);
     }
     setCurrentBox(null);
   };
 
+  // --- Photo Area Drag-to-Move ---
+  const handleBoxDragStart = (e, idx) => {
+    if (mode !== 'setup') return;
+    if (isDefaultTemplate && !isPrivileged) return;
+    e.stopPropagation();
+    setSelectedBoxIndex(idx);
+    setSelectedTextIndex(null);
+    setSelectedShapeIndex(null);
+    setDraggingBoxIndex(idx);
+    const point = getCoordsPercent(e);
+    dragBoxRef.current = {
+      startX: point.x,
+      startY: point.y,
+      startBoxX: selectionBoxes[idx].x,
+      startBoxY: selectionBoxes[idx].y
+    };
+  };
+
+  const handleBoxDragMove = (e) => {
+    if (draggingBoxIndex === null || mode !== 'setup') return;
+    e.stopPropagation();
+    const point = getCoordsPercent(e);
+    const dx = point.x - dragBoxRef.current.startX;
+    const dy = point.y - dragBoxRef.current.startY;
+    
+    const newX = Math.max(0, Math.min(100 - selectionBoxes[draggingBoxIndex].width, dragBoxRef.current.startBoxX + dx));
+    const newY = Math.max(0, Math.min(100 - selectionBoxes[draggingBoxIndex].height, dragBoxRef.current.startBoxY + dy));
+    
+    setSelectionBoxes(prev => {
+      const next = [...prev];
+      next[draggingBoxIndex] = { ...next[draggingBoxIndex], x: newX, y: newY };
+      return next;
+    });
+  };
+
+  const handleBoxDragEnd = () => {
+    setDraggingBoxIndex(null);
+  };
+
+  // --- Photo Area 8-Point Resize ---
+  const handleResizeStart = (e, idx, handle) => {
+    if (mode !== 'setup') return;
+    if (isDefaultTemplate && !isPrivileged) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedBoxIndex(idx);
+    setSelectedTextIndex(null);
+    setSelectedShapeIndex(null);
+    setResizingBoxIndex(idx);
+    setResizeHandle(handle);
+    const point = getCoordsPercent(e);
+    resizeRef.current = {
+      startX: point.x,
+      startY: point.y,
+      startBox: { ...selectionBoxes[idx] }
+    };
+  };
+
+  const handleResizeMove = (e) => {
+    if (resizingBoxIndex === null || !resizeHandle || mode !== 'setup') return;
+    e.stopPropagation();
+    e.preventDefault();
+    const point = getCoordsPercent(e);
+    const dx = point.x - resizeRef.current.startX;
+    const dy = point.y - resizeRef.current.startY;
+    const box = { ...resizeRef.current.startBox };
+    
+    const handleType = resizeHandle;
+    if (handleType.includes('l')) { box.x = Math.max(0, box.x + dx); box.width = Math.max(2, box.width - dx); }
+    if (handleType.includes('r')) { box.width = Math.max(2, Math.min(100 - box.x, box.width + dx)); }
+    if (handleType.includes('t')) { box.y = Math.max(0, box.y + dy); box.height = Math.max(2, box.height - dy); }
+    if (handleType.includes('b')) { box.height = Math.max(2, Math.min(100 - box.y, box.height + dy)); }
+    
+    // Clamp
+    box.x = Math.max(0, Math.min(100 - box.width, box.x));
+    box.y = Math.max(0, Math.min(100 - box.height, box.y));
+    box.width = Math.max(2, Math.min(100 - box.x, box.width));
+    box.height = Math.max(2, Math.min(100 - box.y, box.height));
+    
+    setSelectionBoxes(prev => {
+      const next = [...prev];
+      next[resizingBoxIndex] = box;
+      return next;
+    });
+  };
+
+  const handleResizeEnd = () => {
+    setResizingBoxIndex(null);
+    setResizeHandle(null);
+  };
+
+  // --- Delete Photo Area ---
+  const handleDeleteBox = (idx) => {
+    setSelectionBoxes(prev => prev.filter((_, i) => i !== idx));
+    if (selectedBoxIndex === idx) setSelectedBoxIndex(null);
+    else if (selectedBoxIndex !== null && selectedBoxIndex > idx) setSelectedBoxIndex(prev => prev - 1);
+  };
+
+  // Global mouse move/up for drawing, dragging, and resizing
+  const handleGlobalMouseMove = (e) => {
+    // Handle drawing
+    if (isDrawing && editorTool === 'draw') {
+      handleBoxMouseMove(e);
+    }
+    // Handle drag-to-move
+    if (draggingBoxIndex !== null) {
+      handleBoxDragMove(e);
+    }
+    // Handle resize
+    if (resizingBoxIndex !== null && resizeHandle) {
+      handleResizeMove(e);
+    }
+  };
+
+  const handleGlobalMouseUp = () => {
+    // Handle drawing end
+    if (isDrawing) {
+      handleBoxMouseUp();
+    }
+    // Handle drag end
+    if (draggingBoxIndex !== null) {
+      handleBoxDragEnd();
+    }
+    // Handle resize end
+    if (resizingBoxIndex !== null) {
+      handleResizeEnd();
+    }
+  };
+
   const handleClearBoxes = () => {
+    setIsDrawing(false);
+    setCurrentBox(null);
     setSelectionBoxes([]);
+    setSelectedBoxIndex(null);
+  };
+
+  // Convert stored areas to percentage coordinates (0-100) relative to natural dims.
+  // Areas saved by the editor are already percentages (<=100); legacy pixel configs (>100) are converted.
+  const areasToPercentages = (areas, dims) => {
+    const toPct = (val, dim) => (val > 100 ? (val / dim) * 100 : val);
+    return (areas || []).map(area => ({
+      x: toPct(area.x, dims.width),
+      y: toPct(area.y, dims.height),
+      width: toPct(area.width, dims.width),
+      height: toPct(area.height, dims.height),
+      borderWidth: area.borderWidth || 0,
+      borderColor: area.borderColor || '#ffffff',
+      borderStyle: area.borderStyle || 'solid'
+    }));
   };
 
   const handleSelectTemplateForEditing = (template, initialTool = 'move') => {
     setSelectedTemplateForEditing(template);
     setEditorZoom(0.5);
-    setEditorTool(initialTool);
+    const config = appConfig[template];
+    const areaCount = config?.areas ? config.areas.length : (config?.x !== undefined ? 1 : 0);
+    // Default to draw mode when the template has no photo areas yet so the user can
+    // immediately click-and-drag to draw red numbered areas (1-4). Otherwise honor
+    // the requested tool (default: move). The "Edit Photo Areas" button forces 'draw'.
+    const tool = (initialTool === 'draw') ? 'draw' : (areaCount === 0 ? 'draw' : initialTool);
+    setEditorTool(tool);
     setSelectedTextIndex(null);
     setSelectedShapeIndex(null);
-    const config = appConfig[template];
-    setSelectionBoxes(config?.areas ? [...config.areas] : []);
+    setSelectedBoxIndex(null);
     setSetupShapes(config?.shapes ? JSON.parse(JSON.stringify(config.shapes)) : []);
     setSetupTexts(config?.texts ? JSON.parse(JSON.stringify(config.texts)) : []);
+    // Areas are populated in handleTemplateImageLoad using the template's true
+    // natural dimensions; force a reload so onLoad always repopulates (even on re-open).
+    setSelectionBoxes([]);
+    setCurrentBox(null);
+    setIsDrawing(false);
+    setEditorLoadKey(k => k + 1);
   };
 
 
@@ -1006,49 +1384,62 @@ function App() {
       if (!areas && config.x !== undefined) {
         areas = [{ x: config.x, y: config.y, width: config.width, height: config.height }];
       }
-      
-      if (areas && areas.length > 0) {
-        setSelectionBoxes([...areas]);
-        setSetupShapes(config.shapes ? JSON.parse(JSON.stringify(config.shapes)) : []);
-      }
+      const dims = { width: img.naturalWidth || setupTemplateDims.width, height: img.naturalHeight || setupTemplateDims.height };
+      setSelectionBoxes(areas && areas.length > 0 ? areasToPercentages(areas, dims) : []);
+      setSetupShapes(config.shapes ? JSON.parse(JSON.stringify(config.shapes)) : []);
+      setSetupTexts(config.texts ? JSON.parse(JSON.stringify(config.texts)) : []);
+      setCurrentBox(null);
+      setIsDrawing(false);
     }
   };
 
-  const handleSaveConfig = async () => {
-    const realCoordsArray = selectionBoxes;
+const handleSaveConfig = async () => {
+    if (isDefaultTemplate && !isPrivileged) {
+      showToast('Default templates are read-only in normal mode.', 'error');
+      return;
+    }
+    // Send only the template being edited; the backend merges it into the
+    // existing config so saving a custom template never rewrites defaults.
+    const templateConfig = {
+        ...(appConfig[selectedTemplateForEditing] || {}),
+        areas: selectionBoxes,
+    };
+    if (setupTexts && setupTexts.length > 0) {
+        templateConfig.texts = setupTexts;
+    }
+    if (setupShapes && setupShapes.length > 0) {
+        templateConfig.shapes = setupShapes;
+    }
 
     try {
-      const newConfig = { ...appConfig };
-      if (!newConfig[selectedTemplateForEditing]) {
-        newConfig[selectedTemplateForEditing] = {};
-      }
-      newConfig[selectedTemplateForEditing].areas = realCoordsArray;
-      if (setupTexts && setupTexts.length > 0) {
-          newConfig[selectedTemplateForEditing].texts = setupTexts;
-      }
-      if (setupShapes && setupShapes.length > 0) {
-          newConfig[selectedTemplateForEditing].shapes = setupShapes;
-      }
+        const res = await apiFetch(`${BACKEND_URL}/api/config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ [selectedTemplateForEditing]: templateConfig }),
+        });
 
-      const res = await fetch(`${BACKEND_URL}/api/config`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newConfig),
-      });
+        if (!res.ok) {
+            let errorMessage = 'Failed to save configuration';
+            try {
+                const errorData = await res.json();
+                if (errorData?.error) errorMessage = errorData.error;
+            } catch {
+                // Non-JSON error response; keep the generic message.
+            }
+            throw new Error(errorMessage);
+        }
 
-      if (!res.ok) {
-        throw new Error('Failed to save configuration');
-      }
+        setAppConfig((prev) => ({ ...prev, [selectedTemplateForEditing]: templateConfig }));
 
-      setAppConfig(newConfig);
-
-      setSelectedTemplateForEditing(null); // Go back to the template list
-      setSelectionBoxes([]); // Reset selection
-      setSetupShapes([]);
-      setSetupTexts([]);
-      console.log(`Configuration saved for ${selectedTemplateForEditing}!`);
+        setSelectedTemplateForEditing(null); // Go back to the template list
+        setSelectionBoxes([]); // Reset selection
+        setSetupShapes([]);
+        setSetupTexts([]);
+        console.log(`Configuration saved for ${selectedTemplateForEditing}!`);
     } catch (error) {
-      console.error("Failed to save configuration. Check the console.", error);
+      const errorMessage = error.message || 'Failed to save configuration';
+      showToast(errorMessage, 'error');
+      console.error('Failed to save configuration.', error);
     }
   };
 
@@ -1061,7 +1452,7 @@ function App() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(`${BACKEND_URL}/api/templates/${templateName}`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/templates/${templateName}`, {
         method: 'DELETE',
       });
 
@@ -1070,7 +1461,7 @@ function App() {
       }
 
       // Refresh the template list after deletion
-      const templateRes = await fetch(`${BACKEND_URL}/api/templates`);
+      const templateRes = await apiFetch(`${BACKEND_URL}/api/templates`);
       if (templateRes.ok) {
         const templateList = await templateRes.json();
         setTemplates(templateList);
@@ -1109,7 +1500,7 @@ function App() {
 
     setIsProcessing(true);
     try {
-      const res = await fetch(`${BACKEND_URL}/api/templates/upload`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/templates/upload`, {
         method: 'POST',
         body: formData,
       });
@@ -1119,14 +1510,14 @@ function App() {
       }
 
       // Refresh the template list to show the new one
-      const templateRes = await fetch(`${BACKEND_URL}/api/templates`);
+      const templateRes = await apiFetch(`${BACKEND_URL}/api/templates`);
       if (templateRes.ok) {
         const templateList = await templateRes.json();
         setTemplates(templateList);
         if (isDefault) {
           const newDefaultList = [...(appConfig.defaultTemplateList || []), file.name];
           const newConfig = { ...appConfig, defaultTemplateList: newDefaultList };
-          await fetch(`${BACKEND_URL}/api/config`, {
+          await apiFetch(`${BACKEND_URL}/api/config`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(newConfig),
@@ -1159,7 +1550,7 @@ function App() {
     try {
       const newConfig = { ...appConfig, enabledDefaultTemplates: newEnabledList };
 
-      const res = await fetch(`${BACKEND_URL}/api/config`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newConfig),
@@ -1197,7 +1588,7 @@ function App() {
 
   const fetchDirectories = async (dir = '') => {
     try {
-      const res = await fetch(`${BACKEND_URL}/api/directories?dir=${encodeURIComponent(dir)}`);
+      const res = await apiFetch(`${BACKEND_URL}/api/directories?dir=${encodeURIComponent(dir)}`);
       if (res.ok) {
         const data = await res.json();
         setBrowsePath(data.currentDir);
@@ -1215,7 +1606,7 @@ function App() {
     }
     setIsProcessing(true);
     try {
-      const res = await fetch(`${BACKEND_URL}/api/camera-folder`, {
+      const res = await apiFetch(`${BACKEND_URL}/api/camera-folder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ folderPath: cameraFolderPath }),
@@ -1249,11 +1640,18 @@ function App() {
         if (!naturalWidth || !naturalHeight) return;
         setLivePreviewDims({ width: naturalWidth, height: naturalHeight });
         setLivePreviewScale(rect.width / naturalWidth);
+        
+        // Helper to convert area to percentages (handles both pixel and percentage formats)
+        const toPercent = (val, dim) => {
+          // If val > 100, assume it's pixels; otherwise assume it's already a percentage
+          return val > 100 ? (val / dim) * 100 : val;
+        };
+        
         setLiveTemplateBoxes(areas.map(area => ({
-           left: `${(area.x / naturalWidth) * 100}%`,
-           top: `${(area.y / naturalHeight) * 100}%`,
-           width: `${(area.width / naturalWidth) * 100}%`,
-           height: `${(area.height / naturalHeight) * 100}%`
+           left: `${toPercent(area.x, naturalWidth)}%`,
+           top: `${toPercent(area.y, naturalHeight)}%`,
+           width: `${toPercent(area.width, naturalWidth)}%`,
+           height: `${toPercent(area.height, naturalHeight)}%`
         })));
       } else {
         setLiveTemplateBoxes([]);
@@ -1281,16 +1679,50 @@ function App() {
     };
   }, [activeTemplate, appConfig, mode, isPreviewMode]);
 
+  // Sync photoPositions with liveTemplateBoxes to ensure correct slot mapping
+  useEffect(() => {
+    setPhotoPositions(prev => {
+      const needed = liveTemplateBoxes.length;
+      if (prev.length === needed) return prev;
+      if (prev.length < needed) {
+        // Add default positions for new slots
+        return [...prev, ...Array(needed - prev.length).fill({ x: 50, y: 50, scale: 1 })];
+      }
+      // Trim excess positions
+      return prev.slice(0, needed);
+    });
+  }, [liveTemplateBoxes.length]);
+
   const defaultTemplates = templates.filter(t => isDefaultTemplateName(t, appConfig));
   const customTemplates = templates.filter(t => isCustomTemplateName(t, appConfig));
 
   const isDefaultTemplate = selectedTemplateForEditing && isDefaultTemplateName(selectedTemplateForEditing, appConfig);
-  const isDrawingAllowed = (!isDefaultTemplate && editorTool === 'draw') || (isDefaultTemplate && isDeveloperMode && editorTool === 'draw');
-  const isDrawingLocked = !isDrawingAllowed;
+  const drawingPermitted = !isDefaultTemplate || isPrivileged;
+  const isDrawingAllowed = drawingPermitted && editorTool === 'draw';
+  const privilegedLabel = isAdminMode && isDeveloperMode ? 'Admin/Developer' : isAdminMode ? 'Admin' : 'Developer';
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (mode !== 'setup' || selectedBoxIndex === null) return;
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const target = e.target;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (isDefaultTemplate && !isPrivileged) return;
+      e.preventDefault();
+      setSelectionBoxes(prev => prev.filter((_, i) => i !== selectedBoxIndex));
+      setSelectedBoxIndex(prev => {
+        if (prev === selectedBoxIndex) return null;
+        if (prev > selectedBoxIndex) return prev - 1;
+        return prev;
+      });
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mode, selectedBoxIndex, isDefaultTemplate, isPrivileged]);
 
   // --- Context Menu Close Handler ---
   useEffect(() => {
-    const handleClickOutside = (e) => {
+    const handleClickOutside = () => {
       if (contextMenu.visible) {
         setContextMenu({ visible: false, x: 0, y: 0, itemIndex: null });
       }
@@ -1345,6 +1777,7 @@ function App() {
   };
 
   const handleShapeDragStart = (e, index) => {
+      if (isDefaultTemplate && !isPrivileged) return;
       e.stopPropagation();
       setSelectedShapeIndex(index);
       setSelectedTextIndex(null);
@@ -1394,6 +1827,7 @@ function App() {
   };
 
   const handleTransformStart = (e, itemType, index, transformType, handle = null) => {
+      if (isDefaultTemplate && !isPrivileged) return;
       e.stopPropagation();
       e.preventDefault();
 
@@ -1491,8 +1925,19 @@ function App() {
 
 
 
+  if (isAuthLoading) {
+    return (
+      <div className="auth-container">
+        <div className="auth-form-container">
+          <h1 className="header">Photo Booth</h1>
+          <p className="description">Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (isPasswordRecovery) {
-    return <UpdatePassword />;
+    return <UpdatePassword onDone={() => setIsPasswordRecovery(false)} />;
   }
 
   if (!session) {
@@ -1665,11 +2110,17 @@ function App() {
           <div className="settings-icon" onClick={() => setMode(prev => prev === 'live' ? 'setup' : 'live')} title={mode === 'live' ? 'Go to Settings' : 'Back to Live Booth'}>
             {mode === 'live' ? '⚙️' : '🖥️'}
           </div>
-          <button onClick={() => supabase.auth.signOut()} className="secondary-btn" style={{padding: '4px 10px', marginLeft: '10px'}}>
+          <button onClick={handleSignOut} className="secondary-btn" style={{padding: '4px 10px', marginLeft: '10px'}} disabled={isProcessing}>
             Logout
           </button>
         </div>
       </header>
+
+      {toast && (
+        <div style={{ position: 'fixed', top: '10px', left: '50%', transform: 'translateX(-50%)', zIndex: 2000, padding: '10px 16px', borderRadius: '6px', background: toast.type === 'error' ? 'var(--btn-danger)' : 'var(--btn-primary)', color: '#fff', fontWeight: 600, boxShadow: '0 4px 12px rgba(0,0,0,0.4)' }}>
+          {toast.message}
+        </div>
+      )}
 
       {mode === 'live' ? (
         isPreviewMode ? (
@@ -1696,42 +2147,44 @@ function App() {
                   }}
                 />
                 {(() => {
-                   let areas = activeTemplateConfig.areas;
-                   if (!areas && activeTemplateConfig.x !== undefined) {
-                     areas = [{ x: activeTemplateConfig.x, y: activeTemplateConfig.y, width: activeTemplateConfig.width, height: activeTemplateConfig.height }];
-                   }
-                   return areas && areas.slice(0, selectedPhotos.length).map((area, idx) => {
-                     const pos = photoPositions[idx] || {x: 50, y: 50};
-                     return (
-                       <div 
-                         key={idx}
-                         style={{
-                           position: 'absolute',
-                           left: `${(area.x / templateDims.width) * 100}%`,
-                           top: `${(area.y / templateDims.height) * 100}%`,
-                           width: `${(area.width / templateDims.width) * 100}%`,
-                           height: `${(area.height / templateDims.height) * 100}%`,
-                           overflow: 'hidden',
-                           zIndex: 20,
-                           cursor: 'grab',
-                           boxShadow: '0 0 0 2px rgba(255,255,255,0.5)'
-                         }}
-                         onMouseDown={(e) => handlePhotoDragStart(e, idx)}
-                         onTouchStart={(e) => handlePhotoDragStart(e, idx)}
-                       >
-                          <img 
-                            src={getAssetUrl('photo', recentPhotos.find(p => p.name === selectedPhotos[idx]) || selectedPhotos[idx])} 
-                            style={{
-                              width: '100%', height: '100%', 
-                              objectFit: 'cover', objectPosition: `${pos.x}% ${pos.y}%`,
-                              pointerEvents: 'none', display: 'block'
-                            }} 
-                            alt="Guest"
-                          />
-                       </div>
-                     );
-                   });
-                })()}
+                    let areas = activeTemplateConfig.areas;
+                    if (!areas && activeTemplateConfig.x !== undefined) {
+                      areas = [{ x: activeTemplateConfig.x, y: activeTemplateConfig.y, width: activeTemplateConfig.width, height: activeTemplateConfig.height }];
+                    }
+                    return areas && areas.slice(0, selectedPhotos.length).map((area, idx) => {
+                      const photoItem = recentPhotos.find(p => p.name === selectedPhotos[idx]) || selectedPhotos[idx];
+                      const borderWidth = area.borderWidth || 0;
+                      const borderColor = area.borderColor || '#ffffff';
+                      const borderStyle = area.borderStyle || 'solid';
+                      const borderStyleStr = borderWidth > 0 ? `${borderWidth}px ${borderStyle} ${borderColor}` : 'none';
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            position: 'absolute',
+                            ...areaCss(area, templateDims),
+                            overflow: 'hidden',
+                            border: borderStyleStr,
+                            zIndex: 20,
+                            cursor: 'grab',
+                            boxShadow: '0 0 0 2px rgba(255,255,255,0.5)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            borderRadius: 2
+                          }}
+                          onMouseDown={(e) => handlePhotoDragStart(e, idx)}
+                          onTouchStart={(e) => handlePhotoDragStart(e, idx)}
+                          onWheel={(e) => handleSlotWheel(e, idx)}
+                        >
+                          {renderSlotContent(photoItem, photoPositions[idx])}
+                          <span style={{ position: 'absolute', bottom: '2px', right: '4px', background: 'rgba(0,0,0,0.6)', color: 'white', padding: '1px 4px', borderRadius: '3px', fontSize: '0.7rem', zIndex: 25 }}>
+                            Slot {idx + 1}
+                          </span>
+                        </div>
+                      );
+                    });
+                  })()}
                 {(() => {
                    const texts = activeTemplateConfig.texts || [];
                    return texts.map((t, idx) => {
@@ -1841,7 +2294,7 @@ function App() {
                             className={`photo-thumbnail ${isSelected ? 'selected' : ''} ${highlightedPhoto === photo.name ? 'active-highlight' : ''}`}
                             onClick={() => setHighlightedPhoto(photo.name)}
                         >
-                            <img src={getAssetUrl('photo', photo)} alt={photo.name} />
+                            <img src={getAssetUrl('photo', photo)} alt={photo.name} onError={(e) => handleThumbError(e, photo)} />
                             {isSelected && <div className="badge">{index + 1}</div>}
                             <button
                                 className="delete-photo-btn"
@@ -1859,7 +2312,7 @@ function App() {
                   {highlightedPhoto ? (
                       <div className="highlighted-photo-wrapper">
                           <div className="highlighted-img-container">
-                              <img src={getAssetUrl('photo', recentPhotos.find(p => p.name === highlightedPhoto) || highlightedPhoto)} alt="Highlighted" className="highlighted-img" />
+                              <img src={getAssetUrl('photo', recentPhotos.find(p => p.name === highlightedPhoto) || highlightedPhoto)} alt="Highlighted" className="highlighted-img" onError={(e) => handleThumbError(e, recentPhotos.find(p => p.name === highlightedPhoto) || highlightedPhoto)} />
                               {selectedPhotos.includes(highlightedPhoto) && (
                                   <div className="large-badge">{selectedPhotos.indexOf(highlightedPhoto) + 1}</div>
                               )}
@@ -1913,29 +2366,50 @@ function App() {
                       />
                       {liveTemplateBoxes.map((box, idx) => {
                         const hasPhoto = selectedPhotos[idx];
-                        const pos = photoPositions[idx] || {x: 50, y: 50};
+                        const pos = photoPositions[idx] || {x: 50, y: 50, scale: 1};
+
                         return (
                           <div key={idx} className="live-template-box" 
                             style={{ 
                               left: box.left, top: box.top, width: box.width, height: box.height,
                               background: hasPhoto ? 'transparent' : 'rgba(76, 175, 80, 0.4)',
-                              border: hasPhoto ? '2px solid rgba(255, 255, 255, 0.8)' : '2px solid #4CAF50',
+                              border: hasPhoto ? '2px solid rgba(255, 255, 255, 0.8)' : '2px dashed #4CAF50',
                               overflow: 'hidden',
                               cursor: hasPhoto ? 'grab' : 'default',
                               padding: 0,
-                              zIndex: 20
+                              zIndex: 20,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              position: 'absolute',
+                              borderRadius: 2
                             }}
                             onMouseDown={hasPhoto ? (e) => handlePhotoDragStart(e, idx) : undefined}
                             onTouchStart={hasPhoto ? (e) => handlePhotoDragStart(e, idx) : undefined}
+                            onWheel={hasPhoto ? (e) => handleSlotWheel(e, idx) : undefined}
                           >
                             {hasPhoto ? (
-                               <img 
-                                 src={getAssetUrl('photo', recentPhotos.find(p => p.name === selectedPhotos[idx]) || selectedPhotos[idx])} 
-                                 style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: `${pos.x}% ${pos.y}%`, pointerEvents: 'none', display: 'block' }} 
-                                 alt="Guest"
-                               />
+                              <>
+                                <div style={{ width: '100%', height: '100%', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+                                  {renderSlotContent(recentPhotos.find(p => p.name === selectedPhotos[idx]) || selectedPhotos[idx], pos)}
+                                </div>
+                                <button
+                                  className="delete-photo-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeletePhoto(selectedPhotos[idx], e);
+                                  }}
+                                  title="Remove photo from this slot"
+                                  style={{ position: 'absolute', top: '2px', right: '2px', zIndex: 25 }}
+                                >&times;</button>
+                                <span style={{ position: 'absolute', bottom: '2px', right: '4px', background: 'rgba(0,0,0,0.6)', color: 'white', padding: '1px 4px', borderRadius: '3px', fontSize: '0.7rem', zIndex: 25 }}>
+                                  Slot {idx + 1}
+                                </span>
+                              </>
                             ) : (
-                               idx + 1
+                              <span style={{ position: 'absolute', bottom: '2px', right: '4px', background: 'rgba(0,0,0,0.6)', color: 'white', padding: '1px 4px', borderRadius: '3px', fontSize: '0.7rem', zIndex: 25 }}>
+                                Slot {idx + 1}
+                              </span>
                             )}
                           </div>
                         );
@@ -2011,32 +2485,114 @@ function App() {
                         }
                     }} 
                     className="back-arrow-btn" style={{position: 'absolute', top: '20px', right: '20px', width: '36px', height: '36px'}}>⬅</button>                  {isDefaultTemplate ? (
-                      isDeveloperMode ? (
-                          <p style={{ color: 'var(--accent-pink)', fontSize: '0.9rem' }}>🔓 Developer Mode: You can now edit areas.</p>
+                      isPrivileged ? (
+                          <p style={{ color: 'var(--accent-pink)', fontSize: '0.9rem' }}>🔓 {privilegedLabel} Mode: You can edit default template areas.</p>
                       ) : (
-                          <p style={{ color: 'var(--accent-pink)', fontSize: '0.9rem' }}>🔒 Default Template. Image areas locked.</p>
+                          <>
+                            <p style={{ color: 'var(--accent-pink)', fontSize: '0.9rem', marginBottom: '8px' }}>🔒 Default Template. Image areas locked.</p>
+                            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Switch to Admin Mode (?admin=true) or Developer Mode to customize.</p>
+                          </>
                       )
                   ) : (
-                      <p style={{ fontSize: '0.9rem' }}>Draw up to 4 rectangles on the template where the guest's photos should appear (in order).</p>
+                      <p style={{ fontSize: '0.9rem' }}>Drag empty space to draw an area. Drag a box to move, edges/corners to resize, or click × to delete. Up to 4 areas.</p>
                   )}
                   
-                  <div className="actions" style={{ flexDirection: 'column', gap: '10px', marginTop: '20px' }}>
-                    {!isDrawingLocked && <button onClick={handleClearBoxes} className="secondary-btn" type="button" style={{ width: '100%' }}>Clear Areas</button>}
-                  </div>
-  
                   <div className="config-section" style={{ marginTop: '20px', padding: 0, boxShadow: 'none', background: 'transparent' }}>
                       <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', marginBottom: '15px'}}>
                           <div style={{display:'flex', gap:'5px', background:'var(--input-bg)', padding:'4px', borderRadius:'8px'}}>
-                              <button onClick={()=>setActiveEditorTab('shapes')} className={activeEditorTab==='shapes'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Shapes</button>
-                              <button onClick={()=>setActiveEditorTab('format')} className={activeEditorTab==='format'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Format</button>
-                              <button onClick={()=>setActiveEditorTab('effects')} className={activeEditorTab==='effects'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Effects</button>
+                              <button onClick={()=>setActiveEditorTab('areas')} className={activeEditorTab==='areas'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Areas</button>
+                              {!isDefaultTemplate || isPrivileged ? (
+                                  <>
+                                      <button onClick={()=>setActiveEditorTab('shapes')} className={activeEditorTab==='shapes'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Shapes</button>
+                                      <button onClick={()=>setActiveEditorTab('format')} className={activeEditorTab==='format'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Format</button>
+                                      <button onClick={()=>setActiveEditorTab('effects')} className={activeEditorTab==='effects'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Effects</button>
+                                  </>
+                              ) : (
+                                  <span style={{padding: '4px 10px', fontSize:'0.85rem', color: 'var(--text-muted)', cursor: 'not-allowed'}} title="Admin/Developer only">🔒 Shapes/Format/Effects</span>
+                              )}
                           </div>
-                          <button onClick={handleAddText} className="secondary-btn" type="button" title="Add a new text element" style={{ padding: '4px 8px', fontSize: '0.8rem' }}>
-                              + Add Text
-                          </button>
+                          {!isDefaultTemplate || isPrivileged ? (
+                              <button onClick={handleAddText} className="secondary-btn" type="button" title="Add a new text element" style={{ padding: '4px 8px', fontSize: '0.8rem' }}>
+                                  + Add Text
+                              </button>
+                          ) : null}
                       </div>
                       
-                      {activeEditorTab === 'shapes' && (
+                      {activeEditorTab === 'areas' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', background: 'var(--input-bg)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+                            <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: 'var(--text-main)' }}>Tool:</span>
+                            <button onClick={() => setEditorTool('draw')} disabled={!drawingPermitted} className={editorTool === 'draw' ? 'approve-btn' : 'secondary-btn'} style={{ padding: '4px 12px', fontSize: '0.8rem' }} title="Unified tool: drag empty space to draw, drag a box to move, drag edges/corners to resize, or click × to delete">Draw Area</button>
+                            {!drawingPermitted && <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>🔒 Locked (Admin/Developer only)</span>}
+                          </div>
+                          {selectionBoxes.length > 0 && drawingPermitted && (
+                            <button onClick={handleClearBoxes} className="secondary-btn" type="button" style={{ width: '100%' }} title="Remove all photo areas">
+                              Clear All Areas
+                            </button>
+                          )}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <strong style={{ fontSize: '0.9rem', color: 'var(--accent-pink)' }}>Photo Areas</strong>
+                            <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0 }}>Drag empty space to draw an area. Drag a box to move, edges/corners to resize, or click × to delete.</p>
+                          </div>
+                          {selectedBoxIndex !== null && selectionBoxes[selectedBoxIndex] && (() => {
+                            const box = selectionBoxes[selectedBoxIndex];
+                            const i = selectedBoxIndex;
+                            return (
+                              <div style={{ border: '1px solid var(--border-color)', padding: '15px', borderRadius: '8px', background: 'var(--item-bg)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <strong style={{ fontSize: '0.9rem', color: 'var(--accent-pink)' }}>Area {i + 1}</strong>
+                                  <button onClick={() => handleDeleteBox(i)} title="Delete Area" style={{ background: 'var(--btn-danger)', color: 'white', border: 'none', borderRadius: '4px', padding: '4px 8px', fontSize: '12px', cursor: 'pointer' }}>Delete</button>
+                                </div>
+                                <div className="control-group" style={{alignItems: 'flex-start', margin: 0, minWidth: 0}}>
+                                  <label style={{fontSize: '0.8rem'}}>Border Width</label>
+                                  <div style={{ display: 'flex', gap: '10px', width: '100%', alignItems: 'center' }}>
+                                    <input type="range" min="0" max="20" step="1" value={box.borderWidth || 0} onChange={(e) => {
+                                      const newBoxes = [...selectionBoxes];
+                                      newBoxes[i] = { ...newBoxes[i], borderWidth: parseInt(e.target.value) };
+                                      setSelectionBoxes(newBoxes);
+                                    }} style={{flex: 1}} />
+                                    <input type="number" min="0" max="20" value={box.borderWidth || 0} onChange={(e) => {
+                                      const newBoxes = [...selectionBoxes];
+                                      newBoxes[i] = { ...newBoxes[i], borderWidth: parseInt(e.target.value) };
+                                      setSelectionBoxes(newBoxes);
+                                    }} style={{width: '60px', textAlign: 'center', background: 'var(--input-bg)', border: '1px solid var(--border-color)', borderRadius: '4px', color: 'var(--text-main)'}} />
+                                    <span>px</span>
+                                  </div>
+                                </div>
+                                <div className="control-group" style={{alignItems: 'center', margin: 0, flexDirection: 'row', gap: '10px', minWidth: 0}}>
+                                  <label style={{fontSize: '0.8rem'}}>Border Color</label>
+                                  <input type="color" value={box.borderColor || '#ffffff'} onChange={(e) => {
+                                    const newBoxes = [...selectionBoxes];
+                                    newBoxes[i] = { ...newBoxes[i], borderColor: e.target.value };
+                                    setSelectionBoxes(newBoxes);
+                                  }} style={{height: '30px', flex: 1}} />
+                                </div>
+                                <div className="control-group" style={{alignItems: 'flex-start', margin: 0, minWidth: 0}}>
+                                  <label style={{fontSize: '0.8rem'}}>Border Style</label>
+                                  <select value={box.borderStyle || 'solid'} onChange={(e) => {
+                                    const newBoxes = [...selectionBoxes];
+                                    newBoxes[i] = { ...newBoxes[i], borderStyle: e.target.value };
+                                    setSelectionBoxes(newBoxes);
+                                  }} style={{padding: '6px', fontSize: '0.9rem', width: '100%', background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px'}}>
+                                    <option value="solid">Solid</option>
+                                    <option value="dashed">Dashed</option>
+                                    <option value="dotted">Dotted</option>
+                                    <option value="double">Double</option>
+                                    <option value="none">None</option>
+                                  </select>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          {(selectedBoxIndex === null) && (
+                            <div style={{ textAlign: 'center', padding: '20px', background: 'var(--item-bg)', borderRadius: '8px', border: '1px dashed var(--border-color)' }}>
+                              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>Drag empty space to draw an area, or drag a box to move/resize it. Click a box to select it and configure its border.</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      
+                       {(!isDefaultTemplate || isPrivileged) && activeEditorTab === 'shapes' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }} >
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
                                 <button onClick={() => handleAddShape('rect')} className="secondary-btn" style={{aspectRatio: '1', display: 'flex', alignItems: 'center', justifyContent: 'center'}}><svg width="24" height="24" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" fill="none" stroke="currentColor" strokeWidth="2"/></svg></button>
@@ -2086,7 +2642,7 @@ function App() {
                             )}
                         </div>
                       )}
-                      {activeEditorTab !== 'shapes' && selectedTextIndex !== null && setupTexts[selectedTextIndex] ? (
+                       {(!isDefaultTemplate || isPrivileged) && activeEditorTab !== 'shapes' && selectedTextIndex !== null && setupTexts[selectedTextIndex] ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
                               {(() => {
                                   const t = setupTexts[selectedTextIndex];
@@ -2101,7 +2657,7 @@ function App() {
                                           
                                           <div className="control-group" style={{alignItems: 'flex-start', margin: 0}}><label style={{fontSize: '0.8rem'}}>Content (Double-click text on image to edit inline)</label><textarea value={t.text} onChange={(e) => handleTextChange(i, 'text', e.target.value)} rows="3" style={{padding: '6px', fontSize: '0.9rem', width: '100%', resize: 'vertical', fontFamily: 'inherit', background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', textAlign: t.textAlign || 'center'}}/></div>
                                           
-                                          {activeEditorTab === 'format' && (
+                                           {(!isDefaultTemplate || isPrivileged) && activeEditorTab === 'format' && (
                                             <>
                                           <div className="control-group" style={{alignItems: 'flex-start', margin: 0, minWidth: 0}}>
                                               <label style={{fontSize: '0.8rem'}}>Font Family</label>
@@ -2263,8 +2819,8 @@ function App() {
                                           </>
                                           )}
 
-                                          {/* --- Effects Tab --- */}
-                                          {activeEditorTab === 'effects' && (
+                                           {/* --- Effects Tab --- */}
+                                           {(!isDefaultTemplate || isPrivileged) && activeEditorTab === 'effects' && (
                                               <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
                                                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
                                                       {[
@@ -2379,9 +2935,12 @@ function App() {
                             <label htmlFor="grid-lines-toggle" style={{fontSize: '0.8rem', userSelect: 'none', cursor: 'pointer'}}>Grid Lines</label>
                         </div>
                     </div>
-                    <button onClick={handleSaveConfig} className="save-config-btn" style={{ padding: '4px 12px' }}>💾 Save</button>
+                    <button onClick={handleSaveConfig} disabled={isDefaultTemplate && !isPrivileged} className="save-config-btn" style={{ padding: '4px 12px' }} title={isDefaultTemplate && !isPrivileged ? 'Default templates are read-only in normal mode' : 'Save template configuration'}>💾 Save</button>
                   </div>
-                    <div className="workspace-canvas" onMouseMove={editorTool === 'draw' ? handleMouseMove : undefined} onMouseUp={editorTool === 'draw' ? handleMouseUp : undefined} onMouseLeave={editorTool === 'draw' ? handleMouseUp : undefined}>
+                    <div className="workspace-canvas" 
+                         onMouseMove={handleGlobalMouseMove} 
+                         onMouseUp={handleGlobalMouseUp} 
+                         onMouseLeave={handleGlobalMouseUp}>
                       <div 
                         style={{ 
                             position: 'relative', 
@@ -2395,7 +2954,12 @@ function App() {
                         onMouseDown={(e) => { 
                             setSelectedTextIndex(null); 
                             setSelectedShapeIndex(null);
-                            if (isDrawingAllowed) handleMouseDown(e); 
+                            if (isDrawingAllowed) handleBoxMouseDown(e); 
+                        }}
+                        onTouchStart={(e) => { 
+                            setSelectedTextIndex(null); 
+                            setSelectedShapeIndex(null);
+                            if (isDrawingAllowed) handleBoxMouseDown(e); 
                         }}
                       >
                         {/* Grid lines and snap lines are now rendered on top */}
@@ -2406,30 +2970,140 @@ function App() {
                         </div>
                         <div style={{ position: 'relative', width: `${setupTemplateDims.width}px`, height: `${setupTemplateDims.height}px`, transform: `scale(${editorZoom})`, transformOrigin: 'top left' }}>
                           <img 
+                            key={editorLoadKey}
                             ref={templateImageRef} 
-                            src={getAssetUrl('template', selectedTemplateForEditing)} 
+                            src={`${getAssetUrl('template', selectedTemplateForEditing)}?v=${editorLoadKey}`} 
                             alt="Template for setup" 
                             draggable="false"
                             onLoad={handleTemplateImageLoad}
                             style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', boxShadow: '0 8px 30px rgba(0,0,0,0.3)', borderRadius: '4px', maxWidth: 'none' }}
                           />
-                          {selectionBoxes.map((box, idx) => (
-                            <div key={idx} className="selection-box" style={{
-                              left: `${(box.x / setupTemplateDims.width) * 100}%`,
-                              top: `${(box.y / setupTemplateDims.height) * 100}%`,
-                              width: `${(box.width / setupTemplateDims.width) * 100}%`,
-                              height: `${(box.height / setupTemplateDims.height) * 100}%`,
-                              cursor: editorTool === 'draw' ? 'default' : 'move'
-                            }}>
-                               <div className="box-index">{idx + 1}</div>
-                            </div>
-                          ))}
+                          {selectionBoxes.map((box, idx) => {
+                            const isSelected = selectedBoxIndex === idx;
+                            const resizeHandles = ['tl', 'tr', 'bl', 'br', 't', 'b', 'l', 'r'];
+                            return (
+                                <div 
+                                  key={idx} 
+                                  className="selection-box"
+                                  style={{
+                                    position: 'absolute',
+                                    left: `${box.x}%`,
+                                    top: `${box.y}%`,
+                                    width: `${box.width}%`,
+                                    height: `${box.height}%`,
+                                    cursor: isDefaultTemplate && !isPrivileged ? 'default' : 'move',
+                                    border: isSelected ? '2px solid #ff0000' : '2px dashed #ff0000',
+                                    backgroundColor: isSelected ? 'rgba(255, 0, 0, 0.22)' : 'rgba(255, 0, 0, 0.10)',
+                                    boxSizing: 'border-box',
+                                    zIndex: 50 + idx,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center'
+                                  }}
+                                onMouseDown={(e) => {
+                                  e.stopPropagation();
+                                  handleBoxDragStart(e, idx);
+                                }}
+                                onTouchStart={(e) => {
+                                  e.stopPropagation();
+                                  handleBoxDragStart(e, idx);
+                                }}
+                              >
+                                {/* Photo label badge */}
+                                <div style={{
+                                  position: 'absolute',
+                                  top: '-12px',
+                                  left: '50%',
+                                  transform: 'translateX(-50%)',
+                                  background: '#ff0000',
+                                  color: 'white',
+                                  padding: '2px 8px',
+                                  borderRadius: '10px',
+                                  fontSize: '0.7rem',
+                                  fontWeight: 'bold',
+                                  whiteSpace: 'nowrap',
+                                  boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
+                                  zIndex: 10
+                                }}>
+                                  {idx + 1}
+                                </div>
+                                
+                                {/* Delete button on selected box */}
+                                {isSelected && (
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); handleDeleteBox(idx); }}
+                                    onMouseDown={(e) => e.stopPropagation()}
+                                    title="Delete this photo area"
+                                    style={{
+                                      position: 'absolute',
+                                      top: '-12px',
+                                      right: '-12px',
+                                      width: '24px',
+                                      height: '24px',
+                                      borderRadius: '50%',
+                                      background: 'var(--btn-danger)',
+                                      color: 'white',
+                                      border: '2px solid white',
+                                      cursor: 'pointer',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      fontSize: '14px',
+                                      lineHeight: 1,
+                                      boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
+                                      zIndex: 10
+                                    }}
+                                  >×</button>
+                                )}
+                                
+                                {/* 8 Resize handles on selected box */}
+                                {isSelected && resizeHandles.map(handle => {
+                                  const handleStyles = {
+                                    tl: { top: '-5px', left: '-5px', cursor: 'nwse-resize' },
+                                    tr: { top: '-5px', right: '-5px', cursor: 'nesw-resize' },
+                                    bl: { bottom: '-5px', left: '-5px', cursor: 'nesw-resize' },
+                                    br: { bottom: '-5px', right: '-5px', cursor: 'nwse-resize' },
+                                    t: { top: '-5px', left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                                    b: { bottom: '-5px', left: '50%', transform: 'translateX(-50%)', cursor: 'ns-resize' },
+                                    l: { left: '-5px', top: '50%', transform: 'translateY(-50%)', cursor: 'ew-resize' },
+                                    r: { right: '-5px', top: '50%', transform: 'translateY(-50%)', cursor: 'ew-resize' }
+                                  };
+                                  return (
+                                    <div
+                                      key={handle}
+                                      className={`resize-handle ${handle}`}
+                                      style={{
+                                        ...handleStyles[handle],
+                                        position: 'absolute',
+                                        width: '10px',
+                                        height: '10px',
+                                        backgroundColor: 'white',
+                                        border: '2px solid var(--btn-primary)',
+                                        borderRadius: '2px',
+                                        zIndex: 20,
+                                        boxSizing: 'border-box'
+                                      }}
+                                      onMouseDown={(e) => handleResizeStart(e, idx, handle)}
+                                      onTouchStart={(e) => handleResizeStart(e, idx, handle)}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            );
+                          })}
+                          {/* Preview box while drawing */}
                           {currentBox && currentBox.width > 0 && (
                             <div className="selection-box" style={{
-                              left: `${(currentBox.x / setupTemplateDims.width) * 100}%`,
-                              top: `${(currentBox.y / setupTemplateDims.height) * 100}%`,
-                              width: `${(currentBox.width / setupTemplateDims.width) * 100}%`,
-                              height: `${(currentBox.height / setupTemplateDims.height) * 100}%`,
+                              position: 'absolute',
+                              left: `${currentBox.x}%`,
+                              top: `${currentBox.y}%`,
+                              width: `${currentBox.width}%`,
+                              height: `${currentBox.height}%`,
+                              border: '2px dashed #ff0000',
+                              backgroundColor: 'rgba(255, 0, 0, 0.12)',
+                              boxSizing: 'border-box',
+                              pointerEvents: 'none',
+                              zIndex: 40
                             }} />
                           )}
                           {/* Render Shapes */}
@@ -2523,6 +3197,7 @@ function App() {
                                             wordWrap: 'break-word',
                                         }}
                                         onDoubleClick={(e) => {
+                                      if (isDefaultTemplate && !isPrivileged) return;
                                       e.stopPropagation();
                                       e.target.contentEditable = true;
                                       e.target.focus();
@@ -2643,7 +3318,7 @@ function App() {
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', borderLeft: '1px solid var(--border-color)', paddingLeft: '20px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '5px', marginBottom: '10px' }}>
                         <h3 style={{ margin: 0, fontSize: '1rem' }}>Default Templates</h3>
-                        {isDeveloperMode && (
+                        {isPrivileged && (
                           <div>
                             <label htmlFor="default-template-upload" className={`upload-btn ${isProcessing ? 'disabled' : ''}`} style={{fontSize: '0.75rem', padding: '4px 8px'}}>{isProcessing ? '...' : '📂 Browse...'}</label>
                             <input type="file" id="default-template-upload" accept="image/png, image/jpeg" onChange={handleDefaultTemplateUpload} disabled={isProcessing} />
@@ -2656,7 +3331,7 @@ function App() {
                             <div className="template-thumbnail-wrapper" onClick={() => handleToggleDefaultTemplate(template)}>
                               <img src={getAssetUrl('template', template)} alt={template} className="template-thumbnail" />
                               <div className="template-hover-overlay">{enabledDefaultTemplates.includes(template) ? '✅ Enabled (Click to Disable)' : 'Click to Enable'}</div>
-                              {isDeveloperMode && <button className="delete-template-btn" onClick={(e) => { e.stopPropagation(); handleDeleteTemplate(template); }} title={`Delete ${template}`}>&times;</button>}
+                              {isPrivileged && <button className="delete-template-btn" onClick={(e) => { e.stopPropagation(); handleDeleteTemplate(template); }} title={`Delete ${template}`}>&times;</button>}
                             </div>
                             <div className="template-actions">
                                 <button className="template-action-btn" onClick={(e) => { e.stopPropagation(); handleSelectTemplateForEditing(template); }} title="Edit Template Text/Effects">✎</button>
@@ -2735,13 +3410,13 @@ function App() {
                 <ul style={{ paddingLeft: '20px' }}>
                   <li><strong>Upload:</strong> In the "My Templates" section, click "Browse..." to upload your own PNG or JPG template files.</li>
                   <li><strong>Edit:</strong> Click on any template (either "My Templates" or "Default Templates") to open the editor.</li>
-                  <li><strong>Delete:</strong> Hover over a custom template and click the red '×' button to delete it. Default templates cannot be deleted.</li>
+                  <li><strong>Delete:</strong> Hover over a custom template and click the red '×' button to delete it. Default templates can be deleted in Admin/Developer Mode.</li>
                 </ul>
               </li>
               <li>
                 <strong>Template Editor:</strong>
                 <ul style={{ paddingLeft: '20px' }}>
-                  <li><strong>Photo Areas:</strong> For custom templates, click and drag to draw rectangles where guest photos should appear. The numbers (1, 2, 3...) show the order. Use "Clear Areas" to start over.</li>
+                  <li><strong>Photo Areas:</strong> Drag empty space to draw an area; drag a box to move, edges/corners to resize, or click × to delete. Numbers (1, 2, 3...) show the order. Use "Clear All Areas" to start over. Default templates are read-only in normal mode but fully editable in Admin/Developer Mode.</li>
                   <li><strong>Add Text:</strong> Click "+ Add Text" to create a new text element.</li>
                   <li><strong>Edit Text:</strong> Click on a text element on the image to select it. The sidebar will show all editing options. You can also double-click the text on the image to edit its content directly.</li>
                   <li><strong>Text Styling:</strong> Use the "Format" and "Effects" tabs in the sidebar to change fonts, colors, sizes, add shadows, glows, outlines, and more.</li>
@@ -2793,15 +3468,4 @@ function App() {
   );
 }
 
-export default App;function drawSelectionArea(context, selection) {
-  context.save();
-  context.scale(zoomRatio, zoomRatio);
-  
-  // Original selection drawing logic (without zoom)
-  context.beginPath();
-  context.rect(selection.x, selection.y, selection.width, selection.height);
-  context.fillStyle = '#0000ff';
-  context.fill();
-  
-  context.restore();
-}
+export default App;

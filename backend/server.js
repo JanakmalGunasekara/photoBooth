@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
@@ -17,18 +18,37 @@ const __dirname = path.dirname(__filename);
 
 // --- 1. Initialize Express ---
 const app = express();
-const PORT = 5000;
+const PORT = Number(process.env.PORT) || 5000;
 app.use(cors());
 app.use(express.json());
+
+const deepEqual = (a, b) => {
+    if (a === b) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && deepEqual(a[key], b[key]));
+};
+
+// --- Admin Mode Detection Middleware ---
+// Checks for ?admin=true / x-admin, or ?dev=true / x-dev-mode for DEV mode
+const adminMiddleware = (req, res, next) => {
+    req.isAdmin = req.query.admin === 'true' || req.headers['x-admin'] === 'true' || req.query.dev === 'true' || req.headers['x-dev-mode'] === 'true';
+    next();
+};
+app.use(adminMiddleware);
 
 // --- 2. Define folder paths and ensure they exist ---
 const cameraFolder = path.join(__dirname, 'camera_folder');
 const templatesFolder = path.join(__dirname, 'templates');
 const defaultsFolder = path.join(__dirname, 'defaults');
 const outputsFolder = path.join(__dirname, 'outputs');
+const thumbnailsFolder = path.join(__dirname, 'thumbnails');
 const configFilePath = path.join(__dirname, 'config.json');
 
-[cameraFolder, templatesFolder, defaultsFolder, outputsFolder].forEach(folder => {
+[cameraFolder, templatesFolder, defaultsFolder, outputsFolder, thumbnailsFolder].forEach(folder => {
     if (!fs.existsSync(folder)) {
         console.log(`Creating directory: ${folder}`);
         fs.mkdirSync(folder, { recursive: true });
@@ -111,6 +131,36 @@ const getDisplayText = (t) => {
         return line;
     });
 };
+
+// --- Thumbnail generation for fast gallery/preview loading ---
+const THUMB_WIDTH = 700;
+
+const generateThumbnail = (srcPath, name) => {
+    const destPath = path.join(thumbnailsFolder, name);
+    return sharp(srcPath)
+        .rotate()
+        .resize({ width: THUMB_WIDTH, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 80 })
+        .toFile(destPath)
+        .then(() => console.log(`🖼️ Thumbnail generated: ${name}`))
+        .catch(err => console.error(`Thumbnail failed for ${name}:`, err.message));
+};
+
+const ensureExistingThumbnails = () => {
+    try {
+        const files = fs.readdirSync(cameraFolder).filter(f => /\.(jpe?g|png)$/i.test(f));
+        files.forEach(f => {
+            const thumbPath = path.join(thumbnailsFolder, f);
+            const srcPath = path.join(cameraFolder, f);
+            if (!fs.existsSync(thumbPath)) {
+                generateThumbnail(srcPath, f);
+            }
+        });
+    } catch (err) {
+        console.error('Thumbnail startup scan failed:', err.message);
+    }
+};
+
 
 // --- Helper for Overlaying SVG Text ---
 const buildTextOverlay = (texts, width, height) => {
@@ -239,6 +289,7 @@ app.use('/photos', express.static(cameraFolder));
 app.use('/outputs', express.static(outputsFolder));
 app.use('/templates', express.static(templatesFolder));
 app.use('/defaults', express.static(defaultsFolder));
+app.use('/thumbnails', express.static(thumbnailsFolder));
 
 // Handle browser requests for favicon.ico to prevent 404 errors in the console.
 app.get('/favicon.ico', (req, res) => res.status(204).send());
@@ -258,8 +309,16 @@ const upload = multer({ storage: storage });
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
     cors: {
-        origin: "http://localhost:5173", // React App URL
-        methods: ["GET", "POST"]
+        origin: [
+            "http://localhost:5173", // React App URL (Vite dev default)
+            "http://localhost:5174", // React App URL (Vite dev alternative)
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:5174",
+            "http://localhost:5000", // Backend URL
+            "http://127.0.0.1:5000"
+        ],
+        methods: ["GET", "POST"],
+        credentials: true
     }
 });
 
@@ -316,9 +375,6 @@ function startWatcher(folderPath) {
                 timestamp: Date.now()
             };
             recentPhotos.unshift(newPhoto);
-            if (recentPhotos.length > 10) {
-                recentPhotos.length = 10;
-            }
             
             lastSessionUpdate = Date.now(); // Notify frontend that a change happened
 
@@ -333,7 +389,7 @@ function startWatcher(folderPath) {
         const copyWithRetry = (src, dest, retries = 20, delay = 1000) => {
             if (path.resolve(src) === path.resolve(dest)) {
                 console.log(`✅ File is already in the camera folder. Skipping copy.`);
-                handleSuccessfulAdd(fileName);
+                generateThumbnail(dest, path.basename(dest)).then(() => handleSuccessfulAdd(fileName));
                 return;
             }
 
@@ -348,7 +404,7 @@ function startWatcher(folderPath) {
                     return;
                 }
                 console.log(`✅ Copied ${fileName} to internal camera folder for serving.`);
-                handleSuccessfulAdd(fileName);
+                generateThumbnail(destinationPath, fileName).then(() => handleSuccessfulAdd(fileName));
             });
         };
 
@@ -394,6 +450,13 @@ app.post('/api/templates/upload', upload.single('template'), async (req, res) =>
     const { isDefault } = req.body; // 'true' or 'false' as a string
     const filename = req.file.filename;
 
+    // Admin-only: uploading to default templates
+    if (isDefault === 'true' && !req.isAdmin) {
+        // Delete the uploaded file
+        fs.unlink(req.file.path, () => {});
+        return res.status(403).json({ error: 'Admin access required to upload default templates.' });
+    }
+
     if (isDefault === 'true' && !templateConfigs.defaultTemplateList) {
         templateConfigs.defaultTemplateList = [];
     }
@@ -406,7 +469,31 @@ app.post('/api/templates/upload', upload.single('template'), async (req, res) =>
 
 // --- UPDATED: POST endpoint to save configuration ---
 app.post('/api/config', (req, res) => {
-    templateConfigs = req.body;
+    const newConfig = req.body;
+
+    if (!newConfig || typeof newConfig !== 'object' || Array.isArray(newConfig)) {
+        return res.status(400).json({ error: 'Invalid configuration payload.' });
+    }
+
+    // Defaults are either listed in defaultTemplateList or stored in defaults/.
+    // Only reject when a default entry in the payload actually differs from the
+    // stored config: the frontend may send just the edited template or the full
+    // merged config, and unchanged defaults must not block custom-template saves.
+    const isDefaultTemplate = (templateName) =>
+        (templateConfigs.defaultTemplateList || []).includes(templateName) ||
+        fs.existsSync(path.join(defaultsFolder, templateName));
+
+    if (!req.isAdmin) {
+        const modifiedDefaultTemplates = Object.keys(newConfig).filter((key) =>
+            isDefaultTemplate(key) && !deepEqual(newConfig[key], templateConfigs[key])
+        );
+        if (modifiedDefaultTemplates.length > 0) {
+            return res.status(403).json({ error: 'Admin access required to modify default template areas/text/shapes.' });
+        }
+    }
+
+    // Merge so a partial save (the edited template only) preserves every other entry.
+    templateConfigs = { ...templateConfigs, ...newConfig };
     // Persist to file
     fs.writeFile(configFilePath, JSON.stringify(templateConfigs, null, 2), (err) => {
         if (err) {
@@ -416,6 +503,11 @@ app.post('/api/config', (req, res) => {
         console.log(`Configuration saved.`);
         res.status(200).json({ success: true, message: `Configuration saved.` });
     });
+});
+
+// --- NEW: Admin status check endpoint ---
+app.get('/api/admin/status', (req, res) => {
+    res.json({ isAdmin: req.isAdmin === true });
 });
 
 // --- NEW: Endpoint to set the camera folder path ---
@@ -490,6 +582,12 @@ app.delete('/api/templates/:templateName', (req, res) => {
     }
 
     const isDefault = (templateConfigs.defaultTemplateList || []).includes(templateName);
+    
+    // Admin-only: deleting default templates
+    if (isDefault && !req.isAdmin) {
+        return res.status(403).json({ error: 'Admin access required to delete default templates.' });
+    }
+
     const folder = isDefault ? defaultsFolder : templatesFolder;
     const templatePath = path.join(folder, templateName);
 
@@ -575,33 +673,93 @@ app.delete('/api/photos/:photoName', (req, res) => {
     });
 });
 
+// --- Area normalization: stored areas are percentages (0-100); convert to pixels using template dims ---
+// Legacy pixel configs (width/height > 100) are treated as raw pixels for backward compatibility.
+const normalizeArea = (area, tmplW, tmplH) => {
+    const isPercent = area.width <= 100 && area.height <= 100 && area.x <= 100 && area.y <= 100 && area.width > 0 && area.height > 0;
+    return {
+        x: isPercent ? Math.round((area.x / 100) * tmplW) : Math.round(area.x),
+        y: isPercent ? Math.round((area.y / 100) * tmplH) : Math.round(area.y),
+        width: isPercent ? Math.round((area.width / 100) * tmplW) : Math.round(area.width),
+        height: isPercent ? Math.round((area.height / 100) * tmplH) : Math.round(area.height),
+    };
+};
+
+// --- Shared composite builder: photos UNDER the transparent template overlay ---
+const buildComposite = async ({ guestPhotoNames, templateName, positions }) => {
+    let config = templateConfigs[templateName];
+    if (!config) config = DEFAULT_TEMPLATE_CONFIG[templateName];
+    if (!config) throw new Error(`No configuration found for template: ${templateName}.`);
+
+    let areas = config.areas;
+    if (!areas && config.x !== undefined) {
+        areas = [{ x: config.x, y: config.y, width: config.width, height: config.height }];
+    }
+    if (!areas || areas.length === 0) throw new Error(`Template configuration is invalid or missing selection areas.`);
+
+    const isDefault = (templateConfigs.defaultTemplateList || []).includes(templateName);
+    const folder = isDefault ? defaultsFolder : templatesFolder;
+    const templatePath = path.join(folder, templateName);
+
+    if (!fs.existsSync(templatePath)) throw new Error('Template not found.');
+
+    const templateImage = sharp(templatePath);
+    const templateMetadata = await templateImage.metadata();
+    const templateStats = await templateImage.stats();
+    const isOpaque = templateStats.isOpaque;
+    const tmplW = templateMetadata.width;
+    const tmplH = templateMetadata.height;
+
+    const compositeOperations = [];
+    if (isOpaque) compositeOperations.push({ input: templatePath, top: 0, left: 0 }); // opaque template as base
+
+    const photosToMerge = guestPhotoNames.slice(0, areas.length);
+    for (let i = 0; i < photosToMerge.length; i++) {
+        const photoName = photosToMerge[i];
+        const area = normalizeArea(areas[i], tmplW, tmplH);
+        const position = positions && positions[i] ? positions[i] : { x: 50, y: 50 };
+        const guestPhotoPath = path.join(cameraFolder, photoName); // original full-resolution file
+        if (!fs.existsSync(guestPhotoPath)) continue;
+
+        const imgMeta = await sharp(guestPhotoPath).metadata();
+        const imgW = imgMeta.width;
+        const imgH = imgMeta.height;
+        const S = Math.max(area.width / imgW, area.height / imgH);
+        const scaledW = Math.round(imgW * S);
+        const scaledH = Math.round(imgH * S);
+        let extractX = Math.round(((scaledW - area.width) * position.x) / 100);
+        let extractY = Math.round(((scaledH - area.height) * position.y) / 100);
+        extractX = Math.max(0, Math.min(extractX, scaledW - Math.round(area.width)));
+        extractY = Math.max(0, Math.min(extractY, scaledH - Math.round(area.height)));
+
+        const guestPhotoBuffer = await sharp(guestPhotoPath)
+            .resize({ width: scaledW, height: scaledH })
+            .extract({ left: extractX, top: extractY, width: Math.round(area.width), height: Math.round(area.height) })
+            .toBuffer();
+
+        compositeOperations.push({ input: guestPhotoBuffer, top: Math.round(area.y), left: Math.round(area.x) });
+    }
+
+    if (!isOpaque) compositeOperations.push({ input: templatePath, top: 0, left: 0 }); // transparent template overlay on top of photos
+
+    const textOverlay = buildTextOverlay(config.texts, tmplW, tmplH);
+    if (textOverlay) compositeOperations.push({ input: textOverlay, top: 0, left: 0 });
+
+    return {
+        sharpInstance: sharp({
+            create: { width: tmplW, height: tmplH, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } }
+        }).composite(compositeOperations),
+        metadata: templateMetadata,
+    };
+};
+
+
 // --- UPDATED: POST endpoint for PREVIEWING a merged image (in-memory) ---
 app.post('/api/merge', async (req, res) => {
     const { guestPhotoNames, templateName, positions } = req.body;
 
     if (!guestPhotoNames || !Array.isArray(guestPhotoNames) || guestPhotoNames.length === 0 || !templateName) {
         return res.status(400).json({ error: 'guestPhotoNames array and templateName are required.' });
-    }
-
-    // Retrieve the saved configuration for the template, with a fallback to the default
-    let config = templateConfigs[templateName];
-    if (!config) {
-        console.log(`No custom config for ${templateName}, checking for default.`);
-        config = DEFAULT_TEMPLATE_CONFIG[templateName];
-    }
-
-    if (!config) {
-        return res.status(404).json({ error: `No configuration found for template: ${templateName}. Please use Setup Mode first.` });
-    }
-
-    // Normalize config to handle old single-area configs
-    let areas = config.areas;
-    if (!areas && config.x !== undefined) {
-        areas = [{ x: config.x, y: config.y, width: config.width, height: config.height }];
-    }
-
-    if (!areas || areas.length === 0) {
-         return res.status(400).json({ error: `Template configuration is invalid or missing selection areas.` });
     }
 
     const isDefault = (templateConfigs.defaultTemplateList || []).includes(templateName);
@@ -615,67 +773,10 @@ app.post('/api/merge', async (req, res) => {
 
         console.log(`Generating merge preview for ${guestPhotoNames.join(', ')}...`);
 
-        const templateImage = sharp(templatePath);
-        const templateMetadata = await templateImage.metadata();
-        const templateStats = await templateImage.stats();
-        const isOpaque = templateStats.isOpaque;
+        const { sharpInstance } = await buildComposite({ guestPhotoNames, templateName, positions });
 
-        const compositeOperations = [];
-        if (isOpaque) compositeOperations.push({ input: templatePath, top: 0, left: 0 });
+        const outputBuffer = await sharpInstance.jpeg().toBuffer();
 
-        const photosToMerge = guestPhotoNames.slice(0, areas.length);
-
-        for (let i = 0; i < photosToMerge.length; i++) {
-            const photoName = photosToMerge[i];
-            const area = areas[i];
-            const position = positions && positions[i] ? positions[i] : { x: 50, y: 50 };
-            const resolvedGuestPhotoPath = path.join(cameraFolder, photoName);
-
-            if (fs.existsSync(resolvedGuestPhotoPath)) {
-                const imgMeta = await sharp(resolvedGuestPhotoPath).metadata();
-                const imgW = imgMeta.width;
-                const imgH = imgMeta.height;
-                
-                const S = Math.max(area.width / imgW, area.height / imgH);
-                const scaledW = Math.round(imgW * S);
-                const scaledH = Math.round(imgH * S);
-                
-                let extractX = Math.round(((scaledW - area.width) * position.x) / 100);
-                let extractY = Math.round(((scaledH - area.height) * position.y) / 100);
-                
-                extractX = Math.max(0, Math.min(extractX, scaledW - Math.round(area.width)));
-                extractY = Math.max(0, Math.min(extractY, scaledH - Math.round(area.height)));
-
-                const guestPhotoBuffer = await sharp(resolvedGuestPhotoPath)
-                    .resize({ width: scaledW, height: scaledH })
-                    .extract({ left: extractX, top: extractY, width: Math.round(area.width), height: Math.round(area.height) })
-                    .toBuffer();
-                
-                compositeOperations.push({ input: guestPhotoBuffer, top: Math.round(area.y), left: Math.round(area.x) });
-            }
-        }
-
-        compositeOperations.push({ input: templatePath, top: 0, left: 0 });
-        if (!isOpaque) compositeOperations.push({ input: templatePath, top: 0, left: 0 });
-
-        const textOverlay = buildTextOverlay(config.texts, templateMetadata.width, templateMetadata.height);
-        if (textOverlay) {
-            compositeOperations.push({ input: textOverlay, top: 0, left: 0 });
-        }
-
-        const outputBuffer = await sharp({
-            create: {
-                width: templateMetadata.width,
-                height: templateMetadata.height,
-                channels: 4,
-                background: { r: 255, g: 255, b: 255, alpha: 1 }
-            }
-        })
-            .composite(compositeOperations)
-            .jpeg()
-            .toBuffer();
-
-        // Convert buffer to a Data URL to be displayed on the frontend without saving a file
         const outputUrl = `data:image/jpeg;base64,${outputBuffer.toString('base64')}`;
 
         res.status(200).json({
@@ -708,11 +809,11 @@ app.post('/api/email', async (req, res) => {
         return res.status(500).json({ error: 'Nodemailer is missing. Please run "npm install nodemailer" in the backend folder.' });
     }
 
-    let config = templateConfigs[templateName] || DEFAULT_TEMPLATE_CONFIG[templateName];
-    if (!config) return res.status(404).json({ error: `No configuration found for template: ${templateName}.` });
-
-    let areas = config.areas || (config.x !== undefined ? [{ x: config.x, y: config.y, width: config.width, height: config.height }] : null);
-    if (!areas || areas.length === 0) return res.status(400).json({ error: `Template configuration is invalid.` });
+    const EMAIL_USER = process.env.GMAIL_USER || process.env.EMAIL_USER || '';
+    const EMAIL_PASS = process.env.GMAIL_PASS || process.env.EMAIL_PASS || '';
+    if (!EMAIL_USER || !EMAIL_PASS) {
+        return res.status(500).json({ error: 'Email credentials not configured. Set GMAIL_USER and GMAIL_PASS environment variables in the backend.' });
+    }
 
     const isDefault = (templateConfigs.defaultTemplateList || []).includes(templateName);
     const folder = isDefault ? defaultsFolder : templatesFolder;
@@ -723,66 +824,23 @@ app.post('/api/email', async (req, res) => {
     try {
         if (!fs.existsSync(templatePath)) return res.status(404).json({ error: 'Template not found.' });
 
-        const templateImage = sharp(templatePath);
-        const templateMetadata = await templateImage.metadata();
-        const templateStats = await templateImage.stats();
-        const isOpaque = templateStats.isOpaque;
+        const { sharpInstance } = await buildComposite({ guestPhotoNames, templateName, positions });
 
-        const compositeOperations = [];
-        if (isOpaque) compositeOperations.push({ input: templatePath, top: 0, left: 0 });
-
-        const photosToMerge = guestPhotoNames.slice(0, areas.length);
-
-        for (let i = 0; i < photosToMerge.length; i++) {
-            const photoName = photosToMerge[i];
-            const area = areas[i];
-            const position = positions && positions[i] ? positions[i] : { x: 50, y: 50 };
-            const guestPhotoPath = path.join(cameraFolder, photoName);
-
-            if (fs.existsSync(guestPhotoPath)) {
-                const imgMeta = await sharp(guestPhotoPath).metadata();
-                const S = Math.max(area.width / imgMeta.width, area.height / imgMeta.height);
-                const scaledW = Math.round(imgMeta.width * S);
-                const scaledH = Math.round(imgMeta.height * S);
-                
-                let extractX = Math.max(0, Math.min(Math.round(((scaledW - area.width) * position.x) / 100), scaledW - Math.round(area.width)));
-                let extractY = Math.max(0, Math.min(Math.round(((scaledH - area.height) * position.y) / 100), scaledH - Math.round(area.height)));
-
-                const resizedGuestPhoto = await sharp(guestPhotoPath)
-                    .resize({ width: scaledW, height: scaledH })
-                    .extract({ left: extractX, top: extractY, width: Math.round(area.width), height: Math.round(area.height) })
-                    .toBuffer();
-                
-                compositeOperations.push({ input: resizedGuestPhoto, top: Math.round(area.y), left: Math.round(area.x) });
-            }
-        }
-        compositeOperations.push({ input: templatePath, top: 0, left: 0 });
-        
-        if (!isOpaque) compositeOperations.push({ input: templatePath, top: 0, left: 0 });
-
-        const textOverlay = buildTextOverlay(config.texts, templateMetadata.width, templateMetadata.height);
-        if (textOverlay) {
-            compositeOperations.push({ input: textOverlay, top: 0, left: 0 });
-        }
-
-        await sharp({
-            create: { width: templateMetadata.width, height: templateMetadata.height, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } }
-        }).composite(compositeOperations).jpeg().toFile(outputPath);
+        await sharpInstance.jpeg().toFile(outputPath);
 
         const outputBuffer = fs.readFileSync(outputPath);
         const outputUrl = `data:image/jpeg;base64,${outputBuffer.toString('base64')}`;
 
-        // --- ⚠️ UPDATE YOUR EMAIL CREDENTIALS HERE ⚠️ ---
         const transporter = nodemailer.createTransport({
             service: 'gmail',
             auth: {
-                user: 'gmajgunasekara@gmail.com', // Replace with your Gmail address
-                pass: 'szskzcpskeipihmi'     // Replace with your App Password
+                user: EMAIL_USER,
+                pass: EMAIL_PASS
             }
         });
 
         const mailOptions = {
-            from: '"Photo Booth" <gmajgunasekara@gmail.com>', // Replace with your Gmail address
+            from: `"Photo Booth" <${EMAIL_USER}>`,
             to: emailAddress,
             subject: 'Your Photo Booth Picture!',
             text: 'Thank you for using our photo booth! Please find your picture attached.',
@@ -791,7 +849,7 @@ app.post('/api/email', async (req, res) => {
 
         await transporter.sendMail(mailOptions);
         console.log(`✅ Final image emailed to: ${emailAddress}`);
-        res.status(200).json({ success: true, message: `Image emailed and ready to save.`, outputUrl });
+        res.status(200).json({ success: true, message: `Image emailed to ${emailAddress} and ready to save.`, outputUrl });
     } catch (error) {
         console.error('--- EMAIL PROCESS ERROR ---', error);
         res.status(500).json({ error: 'Email failed to send.', details: error.message, outputUrl });
@@ -806,26 +864,6 @@ app.post('/api/print', async (req, res) => {
         return res.status(400).json({ error: 'guestPhotoNames array and templateName are required.' });
     }
 
-    // Retrieve the saved configuration for the template, with a fallback to the default
-    let config = templateConfigs[templateName];
-    if (!config) {
-        console.log(`No custom config for ${templateName} during finalization, checking for default.`);
-        config = DEFAULT_TEMPLATE_CONFIG[templateName];
-    }
-
-    if (!config) {
-        return res.status(404).json({ error: `No configuration found for template: ${templateName}.` });
-    }
-
-    let areas = config.areas;
-    if (!areas && config.x !== undefined) {
-        areas = [{ x: config.x, y: config.y, width: config.width, height: config.height }];
-    }
-
-    if (!areas || areas.length === 0) {
-         return res.status(400).json({ error: `Template configuration is invalid or missing selection areas.` });
-    }
-
     const isDefault = (templateConfigs.defaultTemplateList || []).includes(templateName);
     const folder = isDefault ? defaultsFolder : templatesFolder;
     const templatePath = path.join(folder, templateName);
@@ -837,67 +875,9 @@ app.post('/api/print', async (req, res) => {
             return res.status(404).json({ error: 'Template not found for finalization.' });
         }
 
-        const templateImage = sharp(templatePath);
-        const templateMetadata = await templateImage.metadata();
-        const templateStats = await templateImage.stats();
-        const isOpaque = templateStats.isOpaque;
-        const templateWidth = templateMetadata.width;
-        const templateHeight = templateMetadata.height;
-        
-        const compositeOperations = [];
-        if (isOpaque) compositeOperations.push({ input: templatePath, top: 0, left: 0 });
+        const { sharpInstance } = await buildComposite({ guestPhotoNames, templateName, positions });
 
-        const photosToMerge = guestPhotoNames.slice(0, areas.length);
-
-        for (let i = 0; i < photosToMerge.length; i++) {
-            const photoName = photosToMerge[i];
-            const area = areas[i];
-            const position = positions && positions[i] ? positions[i] : { x: 50, y: 50 };
-            const guestPhotoPath = path.join(cameraFolder, photoName);
-
-            if (fs.existsSync(guestPhotoPath)) {
-                const imgMeta = await sharp(guestPhotoPath).metadata();
-                const imgW = imgMeta.width;
-                const imgH = imgMeta.height;
-                
-                const S = Math.max(area.width / imgW, area.height / imgH);
-                const scaledW = Math.round(imgW * S);
-                const scaledH = Math.round(imgH * S);
-                
-                let extractX = Math.round(((scaledW - area.width) * position.x) / 100);
-                let extractY = Math.round(((scaledH - area.height) * position.y) / 100);
-                
-                extractX = Math.max(0, Math.min(extractX, scaledW - Math.round(area.width)));
-                extractY = Math.max(0, Math.min(extractY, scaledH - Math.round(area.height)));
-
-                const resizedGuestPhoto = await sharp(guestPhotoPath)
-                    .resize({ width: scaledW, height: scaledH })
-                    .extract({ left: extractX, top: extractY, width: Math.round(area.width), height: Math.round(area.height) })
-                    .toBuffer();
-                
-                compositeOperations.push({ input: resizedGuestPhoto, top: Math.round(area.y), left: Math.round(area.x) });
-            }
-        }
-
-        compositeOperations.push({ input: templatePath, top: 0, left: 0 });
-        if (!isOpaque) compositeOperations.push({ input: templatePath, top: 0, left: 0 });
-
-        const textOverlay = buildTextOverlay(config.texts, templateWidth, templateHeight);
-        if (textOverlay) {
-            compositeOperations.push({ input: textOverlay, top: 0, left: 0 });
-        }
-
-        await sharp({
-            create: {
-                width: templateWidth,
-                height: templateHeight,
-                channels: 4,
-                background: { r: 255, g: 255, b: 255, alpha: 1 }
-            }
-        })
-            .composite(compositeOperations)
-            .jpeg()
-            .toFile(outputPath);
+        await sharpInstance.jpeg().toFile(outputPath);
 
         console.log(`✅ Final image saved to: ${outputPath}`);
 
@@ -934,6 +914,7 @@ app.get('/', (req, res) => {
 
 httpServer.listen(PORT, () => {
     console.log(`🚀 Server is running on http://localhost:${PORT}`);
+    ensureExistingThumbnails();
     // Start watcher on initial load if path is configured
     if (templateConfigs.cameraFolderPath) {
         startWatcher(templateConfigs.cameraFolderPath);

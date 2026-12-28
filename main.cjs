@@ -188,6 +188,10 @@ ipcMain.handle('open-folder-dialog', async () => {
 // --- Electron App Lifecycle ---
 
 const createWindow = () => {
+    // Check for admin flag from command line
+    const isAdmin = process.argv.includes('--admin');
+    const adminParam = isAdmin ? '?admin=true' : '';
+    
     mainWindow = new BrowserWindow({
         width: 1200,
         height: 800,
@@ -199,10 +203,12 @@ const createWindow = () => {
     });
 
     if (process.env.NODE_ENV === 'development') {
-        mainWindow.loadURL('http://localhost:5173');
+        mainWindow.loadURL(`http://localhost:5173${adminParam}`);
         mainWindow.webContents.openDevTools();
     } else {
-        mainWindow.loadFile(path.join(__dirname, 'frontend', 'dist', 'index.html'));
+        mainWindow.loadFile(path.join(__dirname, 'frontend', 'dist', 'index.html'), {
+            hash: adminParam
+        });
     }
 };
 

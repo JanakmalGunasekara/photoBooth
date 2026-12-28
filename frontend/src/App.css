@@ -764,6 +764,12 @@ input[type="file"]#template-upload, input[type="file"]#default-template-upload {
 }
 
 .forgot-password-link {
+  display: block;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
   text-align: right;
   font-size: 0.8rem;
   color: var(--text-muted);
@@ -772,9 +778,14 @@ input[type="file"]#template-upload, input[type="file"]#default-template-upload {
   cursor: pointer;
 }
 
-.forgot-password-link:hover {
+.forgot-password-link:hover:not(:disabled) {
   color: var(--accent-pink);
   text-decoration: underline;
+}
+
+.forgot-password-link:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* Premium Primary Button */
@@ -844,6 +855,45 @@ input[type="file"]#template-upload, input[type="file"]#default-template-upload {
   line-height: 1.4;
   text-align: left;
   animation: authFadeIn 0.3s ease-out;
+}
+
+.auth-message--error {
+  color: var(--accent-pink, #ff9a9e);
+}
+
+.auth-message--success {
+  color: var(--btn-primary, #0A84FF);
+  background-color: color-mix(in srgb, var(--btn-primary, #0A84FF) 8%, transparent);
+  border-color: color-mix(in srgb, var(--btn-primary, #0A84FF) 30%, transparent);
+}
+
+.auth-message--info {
+  color: var(--text-main);
+  background-color: var(--input-bg, rgba(255, 255, 255, 0.05));
+  border-color: var(--border-color, rgba(255, 255, 255, 0.08));
+}
+
+/* Secondary text action (e.g. "Go back" on the update password screen) */
+.auth-secondary-action {
+  margin-top: 1rem;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-decoration: underline;
+  transition: color 0.2s ease;
+}
+
+.auth-secondary-action:hover:not(:disabled) {
+  color: var(--accent-pink);
+}
+
+.auth-secondary-action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 @keyframes authFadeIn {
