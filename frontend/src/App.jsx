@@ -162,7 +162,6 @@ function App() {
   const [photoPositions, setPhotoPositions] = useState([]); // Array of {x: 50, y: 50}
   const [templateScale, setTemplateScale] = useState(1);
   const [templateDims, setTemplateDims] = useState({ width: 1000, height: 1000 });
-  const previewContainerRef = useRef(null);
   const [highlightedPhoto, setHighlightedPhoto] = useState(null); // To view a single photo clearly
   const [liveTemplateBoxes, setLiveTemplateBoxes] = useState([]); // To preview layout in live mode
   const [livePreviewScale, setLivePreviewScale] = useState(1);
@@ -501,7 +500,7 @@ function App() {
     
     let observer;
     setTimeout(() => {
-        const reviewBox = document.querySelector('.photo-review');
+        const reviewBox = document.querySelector('.final-preview-stage');
         if (reviewBox && window.ResizeObserver) {
             observer = new ResizeObserver(handleResize);
             observer.observe(reviewBox);
@@ -584,11 +583,11 @@ function App() {
   };
 
   // Helper for API calls with admin parameter
-  const apiFetch = (url, options = {}) => {
+  function apiFetch(url, options = {}) {
     const separator = url.includes('?') ? '&' : '?';
     const privilegeParam = isAdminMode ? 'admin=true' : isDeveloperMode ? 'dev=true' : '';
     return fetch(`${url}${privilegeParam ? `${separator}${privilegeParam}` : ''}`, options);
-  };
+  }
 
   // Number of areas for active template
   const activeTemplateConfig = appConfig[activeTemplate] || {};
@@ -1665,7 +1664,7 @@ const handleSaveConfig = async () => {
     
     let observer;
     setTimeout(() => {
-        const liveWrapper = document.querySelector('.live-template-preview-wrapper');
+        const liveWrapper = document.querySelector('.template-preview-wrap');
         if (liveWrapper && window.ResizeObserver) {
             observer = new ResizeObserver(handleLoad);
             observer.observe(liveWrapper);
@@ -1952,140 +1951,10 @@ const handleSaveConfig = async () => {
         {WORD_SIZES.map(s => <option key={s} value={s} />)}
       </datalist>
       
-      <style>{`
-        /* --- Full Window Layout Styles --- */
-        html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
-        .no-spin::-webkit-inner-spin-button, .no-spin::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-        .no-spin { -moz-appearance: textfield; }
-        .dashboard { display: flex; flex-direction: column; width: 100vw; height: 100vh; max-width: 1440px; margin: 0 auto; overflow: hidden; box-sizing: border-box; }
-        .header { flex-shrink: 0; padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-color); }
-        .header h1 { margin: 0; font-size: 1.5rem; }
-        .header-actions { display: flex; gap: 15px; align-items: center; }
-        .main-content { flex: 1; display: flex; flex-direction: row; gap: 20px; padding: 10px 20px 20px 20px; height: 100%; box-sizing: border-box; overflow: hidden; }
-        .main-content.setup-layout { flex-direction: column; overflow-y: auto; padding: 10px 20px; align-items: center; justify-content: flex-start; }
-        .main-content.setup-layout.in-editor { padding: 0; overflow: hidden; align-items: stretch; justify-content: stretch; }
-        .preview-container { flex: 6.5; display: flex; flex-direction: column; background: var(--item-bg); border-radius: 12px; padding: 10px; overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.2); }
-        .controls-container { flex: 3.5; display: flex; flex-direction: column; background: var(--item-bg); border-radius: 12px; padding: 8px 12px; overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.2); position: relative; }
-        .controls-container .actions { flex-shrink: 0; margin-top: auto; padding-top: 10px; display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; } 
 
-        .live-selection-wrapper { display: flex; flex-direction: row; width: 100%; height: 100%; gap: 20px; min-height: 0; overflow: hidden; }
-        .recent-photos-column { flex: 0 0 120px; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; gap: 15px; padding: 5px; }
-        .recent-photos-column::-webkit-scrollbar { width: 6px; }
-        .recent-photos-column::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
-        .photo-thumbnail { flex: 0 0 auto; position: relative; cursor: pointer; width: 100%; padding: 4px; box-sizing: border-box; background: transparent; border-radius: 8px; opacity: 0.6; transition: all 0.3s ease; }
-        .photo-thumbnail:hover { opacity: 1; transform: translateY(-3px); }
-        .photo-thumbnail.active-highlight { opacity: 1; background: rgba(255, 154, 158, 0.2); box-shadow: inset 0 0 0 2px #ff9a9e; }
-        .photo-thumbnail.selected { opacity: 1; background: rgba(40, 167, 69, 0.2); box-shadow: inset 0 0 0 2px #28a745; }
-        .photo-thumbnail img { width: 100%; height: auto; object-fit: contain; display: block; border-radius: 6px; box-shadow: 0 2px 5px rgba(0,0,0,0.3); }
-        .photo-thumbnail .badge { position: absolute; top: 5px; right: 5px; background: #28a745; color: white; border-radius: 50%; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.4); z-index: 2; }
-
-        .no-photo { width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; color: var(--text-muted); font-size: 1.2rem; border: 2px dashed var(--border-color); border-radius: 12px; }
-
-        /* Template Editor in Setup Mode */
-        .setup-container.list-mode { width: 100%; max-width: 1200px; height: 98%; display: flex; flex-direction: column; gap: 15px; }
-        .setup-container.editing-mode { width: 100%; height: 100%; max-width: none; display: flex; flex-direction: row; gap: 0; padding: 0; margin: 0; }
-        .editing-sidebar { width: 380px; background: var(--item-bg); border-right: 1px solid var(--border-color); display: flex; flex-direction: column; overflow-y: auto; padding: 20px; box-shadow: 2px 0 10px rgba(0,0,0,0.1); z-index: 10; flex-shrink: 0; }
-        .editing-workspace { flex: 1; display: flex; flex-direction: column; position: relative; overflow: hidden; background: var(--bg-main); }
-        .workspace-toolbar { height: 50px; background: var(--item-bg); border-bottom: 1px solid var(--border-color); display: flex; align-items: center; justify-content: center; gap: 15px; padding: 0 20px; z-index: 10; flex-shrink: 0; }
-        .workspace-canvas { flex: 1; overflow: auto; padding: 40px; display: flex; align-items: flex-start; justify-content: center; }
-        .setup-container.editing-mode h2 { margin: 0; font-size: 1.4rem; }
-        .setup-container.editing-mode p { margin: 0 0 5px 0; font-size: 0.9rem; color: var(--text-muted); }
-        .config-section {
-          display: flex;
-          flex-direction: column;
-          background: var(--item-bg);
-          border-radius: 12px;
-          padding: 15px 20px;
-          box-shadow: 0 4px 10px rgba(0,0,0,0.1);
-        }
-        .config-section h2 {
-          margin-top: 0;
-          padding-bottom: 5px;
-          border-bottom: 1px solid var(--border-color);
-          margin-bottom: 10px;
-          text-align: left;
-          font-size: 1.2rem;
-        }
-        
-        /* New Vertical Stack Layout */
-        .config-section.system-config-card { flex: 1; display: flex; flex-direction: column; justify-content: center; }
-        .config-section.template-management-card { flex: 3; display: flex; flex-direction: column; overflow: hidden; }
-        
-        .system-config-card .control-group { flex-direction: row; align-items: center; gap: 15px; }
-        .system-config-card .control-group label { margin-bottom: 0; flex-shrink: 0; font-size: 0.9rem; }
-        .system-config-card .input-group { margin-top: 0; flex-grow: 1; }
-        
-        .template-management-card .template-gallery { flex: 1; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 15px; overflow-y: auto; padding: 5px 5px 5px 0; }
-        .template-management-card .template-item { width: 120px; flex-shrink: 0; }
-        .template-management-card .upload-container {
-          margin-top: auto;
-          flex-shrink: 0;
-          padding-top: 15px;
-          border-top: 1px solid var(--border-color);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 15px;
-        }
-        .template-management-card .upload-container h3 { font-size: 1rem; margin: 0; }
-
-        .template-editor img {
-          max-width: 100%; 
-          height: auto; 
-          object-fit: contain; /* Scale down to fit without cropping */
-          display: block;
-          margin: 0 auto;
-        }
-
-        .selection-box { position: absolute; border: 2px dashed #ff0000; background: rgba(255, 0, 0, 0.2); pointer-events: none; }
-        .selection-box .box-index { position: absolute; top: 0; left: 0; background: red; color: white; padding: 2px 6px; font-size: 14px; font-weight: bold; }
-        .highlighted-photo-container { background: transparent; border: none; padding: 0; display: flex; justify-content: center; align-items: center; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
-        .highlighted-photo-wrapper { position: relative; display: flex; width: 100%; height: 100%; justify-content: center; align-items: center; min-height: 0; overflow: hidden; }
-        .highlighted-img-container { width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; position: relative; }
-        .highlighted-img { max-height: 100%; max-width: 100%; width: auto; height: auto; border-radius: 8px; object-fit: contain; box-shadow: 0 8px 25px rgba(0,0,0,0.4); }
-        .large-badge { position: absolute; top: 15px; right: 15px; background: #28a745; color: white; border-radius: 50%; width: 45px; height: 45px; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 22px; box-shadow: 0 4px 10px rgba(0,0,0,0.5); z-index: 2; }
-        .highlighted-actions { position: absolute; bottom: 20px; right: 20px; display: flex; flex-direction: row; gap: 15px; z-index: 10; }
-        .highlighted-actions button { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; padding: 0; transition: transform 0.2s, box-shadow 0.2s; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
-        .highlighted-actions button:hover:not(:disabled) { transform: scale(1.1); box-shadow: 0 6px 12px rgba(0,0,0,0.4); }
-        .delete-photo-btn { position: absolute; top: -5px; left: -5px; background: rgba(220, 53, 69, 0.9); color: white; border: none; border-radius: 50%; width: 22px; height: 22px; font-size: 14px; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 5; padding: 0; line-height: 1; transition: all 0.2s; box-shadow: 0 2px 4px rgba(0,0,0,0.3); }
-        .delete-photo-btn:hover { background: #dc3545; transform: scale(1.15) rotate(90deg); }
-        .back-arrow-btn { position: absolute; top: 20px; left: 20px; background: var(--input-bg); border: 1px solid var(--border-color); width: 36px; height: 36px; border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: 1.2rem; color: var(--accent-pink); cursor: pointer; padding: 0; transition: all 0.3s; z-index: 100; box-shadow: 0 4px 6px rgba(0,0,0,0.2); }
-        .back-arrow-btn:hover { background: var(--accent-pink); color: #121212; transform: translateX(-5px); box-shadow: 0 6px 12px rgba(255, 154, 158, 0.3); }
-        .preview-container h2 { margin-top: 0; margin-bottom: 10px; font-size: 1.4rem; }
-      `}</style>
-        
-        {/* --- NEW: Live Template Preview Styles --- */}
-        <style>{`
-          .live-template-preview {
-            flex: 1;
-            min-height: 0;
-            display: flex;
-            flex-direction: column;
-            margin-top: 5px;
-          }
-          .live-template-preview-wrapper { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; }
-          .live-template-preview-img { display: block; object-fit: contain; max-width: 100%; max-height: 100%; border: 1px solid var(--border-color); border-radius: 4px; }
-          .live-template-box { position: absolute; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 1.2rem; text-shadow: 1px 1px 2px black; box-sizing: border-box; z-index: 5; }
-
-          .controls-container h2, .controls-container .control-group { flex-shrink: 0; }
-          .theme-toggle, .help-icon, .settings-icon {
-            position: static !important;
-            cursor: pointer;
-            font-size: 1.2rem;
-            width: 35px;
-            height: 35px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 50%;
-            transition: background-color 0.3s;
-            user-select: none;
-          }
-          .theme-toggle:hover, .help-icon:hover, .settings-icon:hover { background-color: var(--border-color); }
-        `}</style>
 
       <header className="header">
-        <div 
+        <div className="header-brand" 
           onClick={() => {
             const newClicks = headerClicks + 1;
             setHeaderClicks(newClicks);
@@ -2094,267 +1963,276 @@ const handleSaveConfig = async () => {
               setHeaderClicks(0);
             }
           }}
-          style={{ cursor: 'pointer', userSelect: 'none', display: 'flex', alignItems: 'center', gap: '15px' }}
           title={isDeveloperMode ? "Developer Mode is Active. Click 5 times to disable." : ""}
         >
           <img src={photoboothLogo} alt="Photo Booth Logo" className="header-logo" />
-          {isDeveloperMode && <span style={{ fontSize: '0.8rem', color: 'red', verticalAlign: 'middle' }}>(DEV MODE)</span>}
+          {isDeveloperMode && <span className="dev-badge">(DEV MODE)</span>}
         </div>
         <div className="header-actions">
-          <div className="theme-toggle" onClick={() => setIsDarkMode(!isDarkMode)} title={isDarkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}>
+          <div className="theme-toggle icon-btn" onClick={() => setIsDarkMode(!isDarkMode)} title={isDarkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}>
             {isDarkMode ? '☀️' : '🌙'}
           </div>
-          <div className="help-icon" onClick={() => setShowInstructions(true)} title="Show Instructions">
+          <div className="help-icon icon-btn" onClick={() => setShowInstructions(true)} title="Show Instructions">
             ❓
           </div>
-          <div className="settings-icon" onClick={() => setMode(prev => prev === 'live' ? 'setup' : 'live')} title={mode === 'live' ? 'Go to Settings' : 'Back to Live Booth'}>
+          <div className="settings-icon icon-btn" onClick={() => setMode(prev => prev === 'live' ? 'setup' : 'live')} title={mode === 'live' ? 'Go to Settings' : 'Back to Live Booth'}>
             {mode === 'live' ? '⚙️' : '🖥️'}
           </div>
-          <button onClick={handleSignOut} className="secondary-btn" style={{padding: '4px 10px', marginLeft: '10px'}} disabled={isProcessing}>
+          <button onClick={handleSignOut} className="header-logout" disabled={isProcessing}>
             Logout
           </button>
         </div>
       </header>
 
       {toast && (
-        <div style={{ position: 'fixed', top: '10px', left: '50%', transform: 'translateX(-50%)', zIndex: 2000, padding: '10px 16px', borderRadius: '6px', background: toast.type === 'error' ? 'var(--btn-danger)' : 'var(--btn-primary)', color: '#fff', fontWeight: 600, boxShadow: '0 4px 12px rgba(0,0,0,0.4)' }}>
+        <div className={`pb-toast ${toast.type === 'error' ? 'error' : ''}`}>
           {toast.message}
         </div>
       )}
 
       {mode === 'live' ? (
         isPreviewMode ? (
-          // --- Final Preview and Action Step ---
-          <main className="main-content">
-            <div className="preview-container" ref={previewContainerRef}>
-              <h2 style={{ textAlign: 'center', marginBottom: '10px' }}>Final Preview (Drag photos to adjust)</h2>
-              <div className="photo-review-wrapper" style={{ flex: 1, display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 0, padding: '10px' }}>
-                  <div className="photo-review" style={{ position: 'relative', maxWidth: '100%', maxHeight: '100%', borderRadius: '8px' }}>
-                  <img 
-                    src={getAssetUrl('template', activeTemplate)} 
-                    alt="Final merged card"
-                    className="template-bg"
-                    style={{ width: '100%', height: '100%', display: 'block', position: 'relative', zIndex: 30, pointerEvents: 'none' }}
-                  onLoad={(e) => {
-                     const img = e.target;
-                     if (img.parentElement) {
-                         img.parentElement.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
-                     }
-                     setTemplateDims({ width: img.naturalWidth || 1000, height: img.naturalHeight || 1000 });
-                     setTimeout(() => {
-                         setTemplateScale(img.getBoundingClientRect().width / img.naturalWidth);
-                     }, 10);
-                  }}
-                />
-                {(() => {
-                    let areas = activeTemplateConfig.areas;
-                    if (!areas && activeTemplateConfig.x !== undefined) {
-                      areas = [{ x: activeTemplateConfig.x, y: activeTemplateConfig.y, width: activeTemplateConfig.width, height: activeTemplateConfig.height }];
-                    }
-                    return areas && areas.slice(0, selectedPhotos.length).map((area, idx) => {
-                      const photoItem = recentPhotos.find(p => p.name === selectedPhotos[idx]) || selectedPhotos[idx];
-                      const borderWidth = area.borderWidth || 0;
-                      const borderColor = area.borderColor || '#ffffff';
-                      const borderStyle = area.borderStyle || 'solid';
-                      const borderStyleStr = borderWidth > 0 ? `${borderWidth}px ${borderStyle} ${borderColor}` : 'none';
-                      return (
-                        <div
-                          key={idx}
-                          style={{
-                            position: 'absolute',
-                            ...areaCss(area, templateDims),
-                            overflow: 'hidden',
-                            border: borderStyleStr,
-                            zIndex: 20,
-                            cursor: 'grab',
-                            boxShadow: '0 0 0 2px rgba(255,255,255,0.5)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            borderRadius: 2
-                          }}
-                          onMouseDown={(e) => handlePhotoDragStart(e, idx)}
-                          onTouchStart={(e) => handlePhotoDragStart(e, idx)}
-                          onWheel={(e) => handleSlotWheel(e, idx)}
-                        >
-                          {renderSlotContent(photoItem, photoPositions[idx])}
-                          <span style={{ position: 'absolute', bottom: '2px', right: '4px', background: 'rgba(0,0,0,0.6)', color: 'white', padding: '1px 4px', borderRadius: '3px', fontSize: '0.7rem', zIndex: 25 }}>
-                            Slot {idx + 1}
-                          </span>
-                        </div>
-                      );
-                    });
+          // --- Final Preview and Action Step (two-column) ---
+          <main className="main-content final-view">
+            <div className="final-cols">
+              {/* Left: Final Preview hero */}
+              <div className="final-left">
+                <div className="final-preview-card">
+                  <div className="final-preview-stage">
+                    <div className="final-preview-composite">
+                      <img 
+                        src={getAssetUrl('template', activeTemplate)} 
+                        alt="Final merged card"
+                        className="template-bg final-preview-img"
+                        style={{ display: 'block', position: 'relative', zIndex: 30, pointerEvents: 'none' }}
+                      onLoad={(e) => {
+                         const img = e.target;
+                         if (img.parentElement) {
+                             img.parentElement.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+                         }
+                         setTemplateDims({ width: img.naturalWidth || 1000, height: img.naturalHeight || 1000 });
+                         setTimeout(() => {
+                             setTemplateScale(img.getBoundingClientRect().width / img.naturalWidth);
+                         }, 10);
+                      }}
+                    />
+                    {(() => {
+                        let areas = activeTemplateConfig.areas;
+                      if (!areas && activeTemplateConfig.x !== undefined) {
+                        areas = [{ x: activeTemplateConfig.x, y: activeTemplateConfig.y, width: activeTemplateConfig.width, height: activeTemplateConfig.height }];
+                      }
+                      return areas && areas.slice(0, selectedPhotos.length).map((area, idx) => {
+                        const photoItem = recentPhotos.find(p => p.name === selectedPhotos[idx]) || selectedPhotos[idx];
+                        const borderWidth = area.borderWidth || 0;
+                        const borderColor = area.borderColor || '#ffffff';
+                        const borderStyle = area.borderStyle || 'solid';
+                        const borderStyleStr = borderWidth > 0 ? `${borderWidth}px ${borderStyle} ${borderColor}` : 'none';
+                        return (
+                          <div
+                            key={idx}
+                            style={{
+                              position: 'absolute',
+                              ...areaCss(area, templateDims),
+                              overflow: 'hidden',
+                              border: borderStyleStr,
+                              zIndex: 20,
+                              cursor: 'grab',
+                              boxShadow: '0 0 0 2px rgba(255,255,255,0.5)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              borderRadius: 2
+                            }}
+                            onMouseDown={(e) => handlePhotoDragStart(e, idx)}
+                            onTouchStart={(e) => handlePhotoDragStart(e, idx)}
+                            onWheel={(e) => handleSlotWheel(e, idx)}
+                          >
+                            {renderSlotContent(photoItem, photoPositions[idx])}
+                            <span style={{ position: 'absolute', bottom: '2px', right: '4px', background: 'rgba(0,0,0,0.6)', color: 'white', padding: '1px 4px', borderRadius: '3px', fontSize: '0.7rem', zIndex: 25 }}>
+                              Slot {idx + 1}
+                            </span>
+                          </div>
+                        );
+                      });
                   })()}
-                {(() => {
-                   const texts = activeTemplateConfig.texts || [];
-                   return texts.map((t, idx) => {
-                       const styles = getTextStyleOptions(t, templateScale);
-                       return (
-                       <div key={`text-${idx}`} style={{
-                            position: 'absolute',
-                            left: `${(t.x / templateDims.width) * 100}%`,
-                            top: `${(t.y / templateDims.height) * 100}%`,
-                            transform: t.textAlign === 'left' ? 'translate(0%, -50%)' : t.textAlign === 'right' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)',
-                            textAlign: t.textAlign || 'center',
-                            fontSize: `${(t.fontSize || 50) * templateScale}px`,
-                            letterSpacing: `${(t.letterSpacing || 0) * templateScale}px`,
-                            lineHeight: t.lineHeight || 1.2,
-                            fontFamily: t.fontFamily || 'Arial',
-                            color: styles.color,
-                            fontWeight: styles.fontWeight,
-                            fontStyle: styles.fontStyle,
-                            textDecoration: styles.textDecoration,
-                            textShadow: styles.textShadow,
-                            WebkitTextStroke: styles.WebkitTextStroke,
-                            WebkitTextFillColor: styles.WebkitTextFillColor,
-                            backgroundImage: styles.backgroundImage,
-                            backgroundColor: styles.backgroundColor,
-                            WebkitBackgroundClip: styles.WebkitBackgroundClip,
-                            backgroundClip: styles.backgroundClip,
-                            padding: styles.padding,
-                            opacity: styles.opacity,
-                            borderRadius: styles.borderRadius,
-                            pointerEvents: 'none',
-                            zIndex: 40 + idx,
-                            whiteSpace: 'pre-wrap',
-                       }}>
-                           {getDisplayText(t)}
-                       </div>
-                   )});
-                })()}
+                  {(() => {
+                     const texts = activeTemplateConfig.texts || [];
+                     return texts.map((t, idx) => {
+                         const styles = getTextStyleOptions(t, templateScale);
+                         return (
+                         <div key={`text-${idx}`} style={{
+                              position: 'absolute',
+                              left: `${(t.x / templateDims.width) * 100}%`,
+                              top: `${(t.y / templateDims.height) * 100}%`,
+                              transform: t.textAlign === 'left' ? 'translate(0%, -50%)' : t.textAlign === 'right' ? 'translate(-100%, -50%)' : 'translate(-50%, -50%)',
+                              textAlign: t.textAlign || 'center',
+                              fontSize: `${(t.fontSize || 50) * templateScale}px`,
+                              letterSpacing: `${(t.letterSpacing || 0) * templateScale}px`,
+                              lineHeight: t.lineHeight || 1.2,
+                              fontFamily: t.fontFamily || 'Arial',
+                              color: styles.color,
+                              fontWeight: styles.fontWeight,
+                              fontStyle: styles.fontStyle,
+                              textDecoration: styles.textDecoration,
+                              textShadow: styles.textShadow,
+                              WebkitTextStroke: styles.WebkitTextStroke,
+                              WebkitTextFillColor: styles.WebkitTextFillColor,
+                              backgroundImage: styles.backgroundImage,
+                              backgroundColor: styles.backgroundColor,
+                              WebkitBackgroundClip: styles.WebkitBackgroundClip,
+                              backgroundClip: styles.backgroundClip,
+                              padding: styles.padding,
+                              opacity: styles.opacity,
+                              borderRadius: styles.borderRadius,
+                              pointerEvents: 'none',
+                              zIndex: 40 + idx,
+                              whiteSpace: 'pre-wrap',
+                         }}>
+                            {getDisplayText(t)}
+                         </div>
+                     )});
+                  })()}
+                   <div className="final-preview-hint">Drag or scroll to adjust photos</div>
+                   </div>
+                   </div>
+                 </div>
+              </div>
+
+              {/* Right: Finalize panel */}
+              <div className="final-right">
+                <div className="final-panel">
+                  <div className="final-panel-header">
+                    <button onClick={handleBackToSelection} disabled={isProcessing} className="pb-back" title="Back to Selection">⬅</button>
+                    <h2>Finalize</h2>
+                  </div>
+                  <div className="final-panel-body">
+                    <div className="final-control-group">
+                      <label htmlFor="printer-select">Select Printer:</label>
+                      <select id="printer-select" value={selectedPrinter} onChange={(e) => setSelectedPrinter(e.target.value)} disabled={printers.length === 0 || isProcessing}>
+                        {printers.length > 0 ? printers.map(p => <option key={p} value={p}>{p}</option>) : <option>No printers found</option>}
+                      </select>
+                    </div>
+                    <div className="final-control-group">
+                      <label htmlFor="print-copies">Copies:</label>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                          id="print-copies"
+                          type="number"
+                          min="1"
+                          max="50"
+                          value={printCopies}
+                          onChange={(e) => setPrintCopies(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                          disabled={isProcessing}
+                        />
+                        <button onClick={handlePrint} disabled={isProcessing} className="final-btn primary">
+                          {isProcessing ? 'Printing...' : '🖨️ Print Now'}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="final-control-group">
+                      <label htmlFor="email-input">Email:</label>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                          id="email-input"
+                          type="email"
+                          placeholder="guest@example.com"
+                          value={emailAddress}
+                          onChange={(e) => setEmailAddress(e.target.value)}
+                          disabled={isProcessing}
+                        />
+                        <button onClick={handleEmail} disabled={isProcessing || !emailAddress} className="final-btn primary">
+                          {isProcessing ? 'Sending...' : '✉️ Send Email'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="final-actions">
+                    <button onClick={handleDownload} disabled={isProcessing} className="final-btn primary">
+                      💾 Save as JPG...
+                    </button>
+                    <button onClick={handleReject} disabled={isProcessing} className="final-btn danger">
+                      ❌ Reject
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </div>
-            <div className="controls-container" style={{ position: 'relative', display: 'flex', flexDirection: 'column', padding: '25px 20px' }}>
-              <button onClick={handleBackToSelection} disabled={isProcessing} className="back-arrow-btn" title="Back to Selection">⬅</button>
-              <h2 style={{ textAlign: 'center', marginBottom: '5px' }}>Finalize</h2>
-              
-              <div className="control-group" style={{ alignItems: 'stretch', marginBottom: '5px' }}>
-                <label htmlFor="printer-select" style={{ fontSize: '0.95rem', marginBottom: '0' }}>Select Printer:</label>
-                <select id="printer-select" value={selectedPrinter} onChange={(e) => setSelectedPrinter(e.target.value)} disabled={printers.length === 0 || isProcessing} style={{ padding: '0.4em 0.8em' }}>
-                  {printers.length > 0 ? printers.map(p => <option key={p} value={p}>{p}</option>) : <option>No printers found</option>}
-                </select>
-              </div>
-              
-              <div className="control-group" style={{ flexDirection: 'row', gap: '15px', alignItems: 'center', marginTop: '5px', marginBottom: '5px' }}>
-                <label htmlFor="print-copies" style={{ fontSize: '0.95rem', whiteSpace: 'nowrap' }}>Copies:</label>
-                <input
-                  id="print-copies"
-                  type="number"
-                  min="1"
-                  max="50"
-                  value={printCopies}
-                  onChange={(e) => setPrintCopies(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                  disabled={isProcessing}
-                  style={{ width: '60px', padding: '0.4em', borderRadius: '4px', border: '1px solid var(--border-color)', backgroundColor: 'var(--input-bg)', color: 'var(--text-main)', textAlign: 'center', fontSize: '0.95rem' }}
-                />
-                <button onClick={handlePrint} disabled={isProcessing} className="approve-btn" style={{ flex: 1, padding: '0.5em', fontSize: '0.95rem' }}>
-                  {isProcessing ? 'Printing...' : '🖨️ Print Now'}
-                </button>
-              </div>
-
-              <div className="control-group" style={{ flexDirection: 'row', gap: '15px', alignItems: 'center', marginTop: '5px', marginBottom: '5px' }}>
-                <label htmlFor="email-input" style={{ fontSize: '0.95rem', whiteSpace: 'nowrap' }}>Email:</label>
-                <input
-                  id="email-input"
-                  type="email"
-                  placeholder="guest@example.com"
-                  value={emailAddress}
-                  onChange={(e) => setEmailAddress(e.target.value)}
-                  disabled={isProcessing}
-                  style={{ flex: 1, padding: '0.4em', borderRadius: '4px', border: '1px solid var(--border-color)', backgroundColor: 'var(--input-bg)', color: 'var(--text-main)', fontSize: '0.95rem', minWidth: 0 }}
-                />
-                <button onClick={handleEmail} disabled={isProcessing || !emailAddress} className="approve-btn" style={{ padding: '0.5em 1em', fontSize: '0.95rem', whiteSpace: 'nowrap' }}>
-                  {isProcessing ? 'Sending...' : '✉️ Send Email'}
-                </button>
-              </div>
-
-              <div className="actions" style={{ marginTop: 'auto', paddingTop: '10px', display: 'flex', justifyContent: 'center', gap: '20px', flexWrap: 'nowrap' }}>
-                <button onClick={handleDownload} disabled={isProcessing} className="download-btn" style={{ padding: '0.6em 1.2em', fontSize: '1rem', flex: 1 }}>
-                  💾 Save as JPG...
-                </button>
-                <button onClick={handleReject} disabled={isProcessing} className="reject-btn" style={{ padding: '0.6em 1.2em', fontSize: '1rem', flex: 1 }}>
-                  ❌ Reject
-                </button>
               </div>
             </div>
           </main>
         ) : (
-          // --- Initial Photo Approval Step ---
-          <main className="main-content">
-            <div className="preview-container">
-              <div className="live-selection-wrapper">
-                <div className="recent-photos-column">
-                  {recentPhotos.map(photo => {
-                    const index = selectedPhotos.indexOf(photo.name);
-                    const isSelected = index !== -1;
-                    return (
-                        <div
-                            key={photo.name}
-                            className={`photo-thumbnail ${isSelected ? 'selected' : ''} ${highlightedPhoto === photo.name ? 'active-highlight' : ''}`}
-                            onClick={() => setHighlightedPhoto(photo.name)}
-                        >
-                            <img src={getAssetUrl('photo', photo)} alt={photo.name} onError={(e) => handleThumbError(e, photo)} />
-                            {isSelected && <div className="badge">{index + 1}</div>}
-                            <button
-                                className="delete-photo-btn"
-                                onClick={(e) => handleDeletePhoto(photo.name, e)}
-                                title="Delete Photo"
-                            >&times;</button>
-                        </div>
-                    );
-                  })}
-                  {recentPhotos.length === 0 && (
-                      <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem', textAlign: 'center', marginTop: '20px' }}>No photos yet</div>
-                  )}
-                </div>
-                <div className="highlighted-photo-container">
-                  {highlightedPhoto ? (
-                      <div className="highlighted-photo-wrapper">
-                          <div className="highlighted-img-container">
-                              <img src={getAssetUrl('photo', recentPhotos.find(p => p.name === highlightedPhoto) || highlightedPhoto)} alt="Highlighted" className="highlighted-img" onError={(e) => handleThumbError(e, recentPhotos.find(p => p.name === highlightedPhoto) || highlightedPhoto)} />
-                              {selectedPhotos.includes(highlightedPhoto) && (
-                                  <div className="large-badge">{selectedPhotos.indexOf(highlightedPhoto) + 1}</div>
-                              )}
-                          </div>
-                          <div className="highlighted-actions">
-                              <button
-                                  className={selectedPhotos.includes(highlightedPhoto) ? 'reject-btn' : 'approve-btn'}
-                                  onClick={() => togglePhotoSelection(highlightedPhoto)}
-                                  disabled={!selectedPhotos.includes(highlightedPhoto) && selectedPhotos.length >= requiredPhotos}
-                                  title={selectedPhotos.includes(highlightedPhoto) ? 'Deselect Photo' : 'Select Photo'}
-                              >
-                                  {selectedPhotos.includes(highlightedPhoto) ? '❌' : '✅'}
-                              </button>
-                              <button
-                                  className="reject-btn"
-                                  onClick={(e) => handleDeletePhoto(highlightedPhoto, e)}
-                                  disabled={isProcessing}
-                                  title="Delete Photo"
-                              >
-                                  🗑️
-                              </button>
-                          </div>
-                      </div>
-                  ) : (
-                      <div className="no-photo" style={{ border: 'none' }}><p>Waiting for new photos...</p></div>
-                  )}
-                </div>
+          // --- Initial Photo Approval Step (three-column workspace) ---
+          <main className="main-content live-view">
+            <div className="live-cols">
+              {/* Left column: narrow vertical photo rail */}
+              <div className="photo-rail">
+                {recentPhotos.map(photo => {
+                  const index = selectedPhotos.indexOf(photo.name);
+                  const isSelected = index !== -1;
+                  return (
+                    <div
+                      key={photo.name}
+                      className={`photo-thumb ${isSelected ? 'selected' : ''} ${highlightedPhoto === photo.name ? 'active-highlight' : ''}`}
+                      onClick={() => setHighlightedPhoto(photo.name)}
+                    >
+                      <img src={getAssetUrl('photo', photo)} alt={photo.name} onError={(e) => handleThumbError(e, photo)} />
+                      {isSelected && <div className="thumb-badge">{index + 1}</div>}
+                      <button
+                        className="thumb-delete"
+                        onClick={(e) => handleDeletePhoto(photo.name, e)}
+                        title="Delete Photo"
+                      >&times;</button>
+                    </div>
+                  );
+                })}
+                {recentPhotos.length === 0 && (
+                  <div className="empty-state"><p>No photos yet</p></div>
+                )}
               </div>
-            </div>
-        
-        {/* --- Controls Section --- */}
-            <div className="controls-container" style={{ justifyContent: 'space-between' }}>
-              <div className="control-group" style={{ marginBottom: '0' }}>
-                <label htmlFor="template-select" style={{ alignSelf: 'flex-start', marginBottom: '2px' }}>Active Template:</label>
-                <select id="template-select" value={activeTemplate} onChange={(e) => setActiveTemplate(e.target.value)} disabled={availableTemplatesForLive.length === 0 || isProcessing}>
-                  {availableTemplatesForLive.length > 0 ? availableTemplatesForLive.map(t => <option key={t} value={t}>{t}</option>) : <option>No templates enabled</option>}
-                </select>
+              {/* Center column: large photo preview */}
+              <div className="photo-center">
+                <div className="photo-center-stage">
+                  <div className="photo-center-main">
+                    {highlightedPhoto ? (
+                      <>
+                        <img src={getAssetUrl('photo', recentPhotos.find(p => p.name === highlightedPhoto) || highlightedPhoto)} alt="Highlighted" onError={(e) => handleThumbError(e, recentPhotos.find(p => p.name === highlightedPhoto) || highlightedPhoto)} />
+                        {selectedPhotos.includes(highlightedPhoto) && (
+                          <div className="photo-center-badge">{selectedPhotos.indexOf(highlightedPhoto) + 1}</div>
+                        )}
+                        <div className="photo-center-actions">
+                          <button
+                            className={`icon-btn ${selectedPhotos.includes(highlightedPhoto) ? '' : 'primary'}`}
+                            onClick={() => togglePhotoSelection(highlightedPhoto)}
+                            disabled={!selectedPhotos.includes(highlightedPhoto) && selectedPhotos.length >= requiredPhotos}
+                            title={selectedPhotos.includes(highlightedPhoto) ? 'Deselect Photo' : 'Select Photo'}
+                          >
+                            {selectedPhotos.includes(highlightedPhoto) ? '❌' : '✅'}
+                          </button>
+                          <button
+                            className="icon-btn danger"
+                            onClick={(e) => handleDeletePhoto(highlightedPhoto, e)}
+                            disabled={isProcessing}
+                            title="Delete Photo"
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="photo-center-empty"><p>Waiting for new photos...</p></div>
+                    )}
+                  </div>
+                </div>
               </div>
 
-              {activeTemplate && (
-                <div className="live-template-preview" style={{ marginTop: '-5px' }}>
-                  <div className="live-template-preview-wrapper">
+              {/* Right column: template panel */}
+              <div className="template-panel">
+                <div className="template-stage-in-panel">
+                  <div className="template-header">
+                    <label htmlFor="template-select">Active Template:</label>
+                    <select id="template-select" value={activeTemplate} onChange={(e) => setActiveTemplate(e.target.value)} disabled={availableTemplatesForLive.length === 0 || isProcessing}>
+                      {availableTemplatesForLive.length > 0 ? availableTemplatesForLive.map(t => <option key={t} value={t}>{t}</option>) : <option>No templates enabled</option>}
+                    </select>
+                  </div>
+                  <div className="template-preview-wrap">
                     <div style={{ position: 'relative', display: 'inline-block', height: '100%', maxWidth: '100%' }}>
                       <img 
                         id="live-preview-img"
@@ -2454,20 +2332,25 @@ const handleSaveConfig = async () => {
                     </div>
                   </div>
                 </div>
-              )}
-
-              <div style={{ position: 'absolute', bottom: '12px', right: '12px', zIndex: 50 }}>
-                {selectedPhotos.length === requiredPhotos && (
-                  <button onClick={handleApproveAndPreview} disabled={isProcessing} className="approve-btn" style={{ padding: '8px 16px', fontSize: '0.95rem', boxShadow: '0 4px 10px rgba(0,0,0,0.3)' }}>
-                    {isProcessing ? 'Processing...' : 'Proceed'}
-                  </button>
-                )}
+                <div className="live-proceed">
+                  {selectedPhotos.length === requiredPhotos && (
+                    <button onClick={handleApproveAndPreview} disabled={isProcessing} className="live-proceed-btn">
+                      {isProcessing ? 'Processing...' : 'Proceed'}
+                    </button>
+                  )}
+                  {selectedPhotos.length !== requiredPhotos && selectedPhotos.length > 0 && (
+                    <div className="live-proceed-hint">Select {requiredPhotos - selectedPhotos.length} more photo(s)</div>
+                  )}
+                  {selectedPhotos.length !== requiredPhotos && selectedPhotos.length === 0 && (
+                    <div className="live-proceed-hint">Select {requiredPhotos} photo(s) to proceed</div>
+                  )}
+                </div>
               </div>
             </div>
-          </main>
-        )
-      ) : (
-        // --- Template Setup Mode ---
+           </main>
+           )
+       ) : (
+         // --- Template Setup Mode ---
         <main className={`main-content setup-layout ${selectedTemplateForEditing ? 'in-editor' : ''}`}>
           <div className={`setup-container ${selectedTemplateForEditing ? 'editing-mode' : 'list-mode'}`}>
             {selectedTemplateForEditing ? (
@@ -2492,14 +2375,11 @@ const handleSaveConfig = async () => {
                             <p style={{ color: 'var(--accent-pink)', fontSize: '0.9rem', marginBottom: '8px' }}>🔒 Default Template. Image areas locked.</p>
                             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Switch to Admin Mode (?admin=true) or Developer Mode to customize.</p>
                           </>
-                      )
-                  ) : (
-                      <p style={{ fontSize: '0.9rem' }}>Drag empty space to draw an area. Drag a box to move, edges/corners to resize, or click × to delete. Up to 4 areas.</p>
-                  )}
-                  
+                     )
+                   ) : null}
                   <div className="config-section" style={{ marginTop: '20px', padding: 0, boxShadow: 'none', background: 'transparent' }}>
                       <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', marginBottom: '15px'}}>
-                          <div style={{display:'flex', gap:'5px', background:'var(--input-bg)', padding:'4px', borderRadius:'8px'}}>
+                          <div style={{display:'flex', flexWrap:'wrap', gap:'6px', background:'var(--input-bg)', padding:'4px', borderRadius:'8px'}}>
                               <button onClick={()=>setActiveEditorTab('areas')} className={activeEditorTab==='areas'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Areas</button>
                               {!isDefaultTemplate || isPrivileged ? (
                                   <>
@@ -2515,7 +2395,9 @@ const handleSaveConfig = async () => {
                               <button onClick={handleAddText} className="secondary-btn" type="button" title="Add a new text element" style={{ padding: '4px 8px', fontSize: '0.8rem' }}>
                                   + Add Text
                               </button>
-                          ) : null}
+                           ) : (
+                               <span style={{padding: '4px 10px', fontSize:'0.85rem', color: 'var(--text-muted)', cursor: 'not-allowed'}} title="Admin/Developer only">🔒 Shapes/Format/Effects</span>
+                           )}
                       </div>
                       
                       {activeEditorTab === 'areas' && (
@@ -2586,7 +2468,7 @@ const handleSaveConfig = async () => {
                           })()}
                           {(selectedBoxIndex === null) && (
                             <div style={{ textAlign: 'center', padding: '20px', background: 'var(--item-bg)', borderRadius: '8px', border: '1px dashed var(--border-color)' }}>
-                              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>Drag empty space to draw an area, or drag a box to move/resize it. Click a box to select it and configure its border.</p>
+                              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>No area selected. Click a box to configure it.</p>
                             </div>
                           )}
                         </div>
@@ -2712,14 +2594,14 @@ const handleSaveConfig = async () => {
                                                   <div style={{ display: 'flex', alignItems: 'center', background: 'var(--input-bg)', border: '1px solid var(--border-color)', borderRadius: '4px', overflow: 'hidden' }}>
                                                       <span style={{ padding: '0 8px', fontSize: '1.2rem', color: 'var(--text-muted)' }}>☷</span>
                                                       <select value={t.listType || 'none'} onChange={(e) => handleTextChange(i, 'listType', e.target.value)} style={{ padding: '4px 8px', minWidth: '80px', border: 'none', borderLeft: '1px solid var(--border-color)', background: 'transparent', color: 'var(--text-main)'}}>
-                                                          <option value="none">⃠</option>
-                                                          <option value="bullet">•&emsp;Aaa</option>
-                                                          <option value="number">1.&emsp;Aaa</option>
-                                                          <option value="roman_upper">I.&emsp;Aaa</option>
-                                                          <option value="roman_lower">i.&emsp;Aaa</option>
-                                                          <option value="circle">◦&emsp;Aaa</option>
-                                                          <option value="square">■&emsp;Aaa</option>
-                                                          <option value="star">★&emsp;Aaa</option>
+                                                          <option value="none">X</option>
+                                                          <option value="bullet">• Aaa</option>
+                                                          <option value="number">1. Aaa</option>
+                                                          <option value="roman_upper">I. Aaa</option>
+                                                          <option value="roman_lower">i. Aaa</option>
+                                                          <option value="circle">◦ Aaa</option>
+                                                          <option value="square">■ Aaa</option>
+                                                          <option value="star">★ Aaa</option>
                                                       </select>
                                                   </div>
                                               </div>
@@ -3257,104 +3139,102 @@ const handleSaveConfig = async () => {
                 </div>
               </React.Fragment>
             ) : (
-              // --- Settings Page: List Mode ---
-              <>
-                {/* Top Card: System Configurations (25%) */}
-                <div className="config-section system-config-card">
-                  <h2>System Configuration</h2>
-                  <div className="control-group">
-                    <label htmlFor="camera-folder-input" style={{marginBottom: 0}}>Camera Output Folder Path:</label>
-                    <div className="input-group" style={{ marginTop: 0, flexGrow: 1, display: 'flex', gap: '10px', alignItems: 'center' }}>
-                      <input
-                        id="camera-folder-input"
-                        type="text"
-                        value={cameraFolderPath}
-                        onChange={(e) => setCameraFolderPath(e.target.value)}
-                        placeholder="e.g., C:\Users\YourName\Pictures\PhotoBooth"
-                        disabled={isProcessing}
-                        style={{ flex: 1, marginBottom: 0 }}
-                      />
-                      <button onClick={handleBrowseFolder} disabled={isProcessing} className="browse-btn" type="button">
-                        Browse...
-                      </button>
-                      <button onClick={handleSetCameraFolder} disabled={isProcessing} className="save-config-btn">
-                        {isProcessing ? 'Setting...' : 'Set Watch Folder'}
-                      </button>
+              // --- Settings Page: Scrollable Layout ---
+              <div className="settings-page">
+                {/* Row 1: System Configuration (full width) */}
+                <div className="settings-row-full">
+                  <div className="settings-card full-width">
+                    <div className="settings-card-header">
+                      <h2>System Configuration</h2>
+                    </div>
+                    <div className="settings-card-body">
+                      <div className="setting-row">
+                        <label htmlFor="camera-folder-input">Camera Output Folder Path:</label>
+                        <input
+                          id="camera-folder-input"
+                          className="setting-input"
+                          type="text"
+                          value={cameraFolderPath}
+                          onChange={(e) => setCameraFolderPath(e.target.value)}
+                          placeholder="e.g., C:\Users\YourName\Pictures\PhotoBooth"
+                          disabled={isProcessing}
+                        />
+                        <button onClick={handleBrowseFolder} disabled={isProcessing} className="setting-btn">
+                          Browse…
+                        </button>
+                        <button onClick={handleSetCameraFolder} disabled={isProcessing} className="setting-btn primary">
+                          {isProcessing ? 'Setting…' : 'Set Watch Folder'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Bottom Card: Template Management (75%) */}
-                <div className="config-section template-management-card">
-                  <h2>Template Management</h2>
-                  <div style={{ display: 'flex', gap: '20px', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-                    
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '5px', marginBottom: '10px' }}>
-                        <h3 style={{ margin: 0, fontSize: '1rem' }}>My Templates</h3>
-                        <label htmlFor="template-upload" className={`upload-btn ${isProcessing ? 'disabled' : ''}`}>{isProcessing ? 'Uploading...' : '📂 Browse...'}</label>
+                {/* Row 2: My Templates + Default Templates (2 equal columns) */}
+                <div className="settings-row-2col">
+                  {/* Card: My Templates */}
+                  <div className="settings-card">
+                    <div className="settings-card-header">
+                      <h2>My Templates</h2>
+                    </div>
+                    <div className="settings-card-body">
+                      <div className="template-upload-row">
+                        <label htmlFor="template-upload" className={`upload-btn ${isProcessing ? 'disabled' : ''}`}>{isProcessing ? 'Uploading…' : '📂 Browse…'}</label>
                         <input type="file" id="template-upload" accept="image/png, image/jpeg" onChange={handleTemplateUpload} disabled={isProcessing} />
                       </div>
-                      <div className="template-gallery" style={{ flex: 1, overflowY: 'auto', alignContent: 'flex-start' }}>
-                        {customTemplates.map(template => (
-                          <div key={template} className="template-item">
-                            <div className="template-thumbnail-wrapper" onClick={() => handleSelectTemplateForEditing(template)}>
-                              <img src={getAssetUrl('template', template)} alt={template} className="template-thumbnail" />
-                              <div className="template-hover-overlay">Edit Template</div>
+                      <div className="template-section">
+                        <div className="template-section-title">Custom Templates</div>
+                        <div className="template-gallery-grid">
+                          {customTemplates.map(template => (
+                            <div key={template} className="template-item-card" onClick={() => handleSelectTemplateForEditing(template)}>
+                              <img src={getAssetUrl('template', template)} alt={template} className="template-thumb" />
+                              <div className="template-overlay">Edit Template</div>
+                              <div className="template-name">{template}</div>
+                              <button className="template-delete" onClick={(e) => { e.stopPropagation(); handleDeleteTemplate(template); }} title={`Delete ${template}`}>&times;</button>
+                              <button className="btn-pb-icon primary" style={{ position: 'absolute', top: '6px', right: '34px' }} onClick={(e) => { e.stopPropagation(); handleSelectTemplateForEditing(template, 'draw'); }} title="Edit Photo Areas">⚃</button>
                             </div>
-                            <div className="template-actions">
-                                <button className="template-action-btn" onClick={(e) => { e.stopPropagation(); handleSelectTemplateForEditing(template, 'draw'); }} title="Edit Photo Areas">
-                                  ⚃
-                                </button>
-                            </div>
-                            <button className="delete-template-btn" onClick={(e) => { e.stopPropagation(); handleDeleteTemplate(template); }} title={`Delete ${template}`}>&times;</button>
-                            <p className="template-name">{template}</p>
-                          </div>
-                        ))}
-                        {customTemplates.length === 0 && <p style={{ color: 'var(--text-muted)' }}>No custom templates uploaded.</p>}
+                          ))}
+                          {customTemplates.length === 0 && <div className="empty-state" style={{ height: 'auto', padding: '24px 12px' }}><p>No custom templates uploaded.</p></div>}
+                        </div>
                       </div>
                     </div>
+                  </div>
 
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', borderLeft: '1px solid var(--border-color)', paddingLeft: '20px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '5px', marginBottom: '10px' }}>
-                        <h3 style={{ margin: 0, fontSize: '1rem' }}>Default Templates</h3>
-                        {isPrivileged && (
-                          <div>
-                            <label htmlFor="default-template-upload" className={`upload-btn ${isProcessing ? 'disabled' : ''}`} style={{fontSize: '0.75rem', padding: '4px 8px'}}>{isProcessing ? '...' : '📂 Browse...'}</label>
-                            <input type="file" id="default-template-upload" accept="image/png, image/jpeg" onChange={handleDefaultTemplateUpload} disabled={isProcessing} />
-                          </div>
-                        )}
-                      </div>
-                      <div className="template-gallery" style={{ flex: 1, overflowY: 'auto', alignContent: 'flex-start' }}>
-                        {defaultTemplates.map(template => (
-                          <div key={template} className={`template-item ${enabledDefaultTemplates.includes(template) ? 'enabled' : ''}`}>
-                            <div className="template-thumbnail-wrapper" onClick={() => handleToggleDefaultTemplate(template)}>
-                              <img src={getAssetUrl('template', template)} alt={template} className="template-thumbnail" />
-                              <div className="template-hover-overlay">{enabledDefaultTemplates.includes(template) ? '✅ Enabled (Click to Disable)' : 'Click to Enable'}</div>
-                              {isPrivileged && <button className="delete-template-btn" onClick={(e) => { e.stopPropagation(); handleDeleteTemplate(template); }} title={`Delete ${template}`}>&times;</button>}
+                  {/* Card: Default Templates */}
+                  <div className="settings-card">
+                    <div className="settings-card-header">
+                      <h2>Default Templates</h2>
+                    </div>
+                    <div className="settings-card-body">
+                      {isPrivileged && (
+                        <div className="template-upload-row">
+                          <label htmlFor="default-template-upload" className={`upload-btn ${isProcessing ? 'disabled' : ''}`} style={{fontSize: '0.75rem', padding: '4px 8px'}}>{isProcessing ? '…' : '📂 Browse…'}</label>
+                          <input type="file" id="default-template-upload" accept="image/png, image/jpeg" onChange={handleDefaultTemplateUpload} disabled={isProcessing} />
+                        </div>
+                      )}
+                      <div className="template-section">
+                        <div className="template-section-title">Default Templates</div>
+                        <div className="template-gallery-grid">
+                          {defaultTemplates.map(template => (
+                            <div key={template} className={`template-item-card ${enabledDefaultTemplates.includes(template) ? 'selected' : ''}`} onClick={() => handleToggleDefaultTemplate(template)}>
+                              <img src={getAssetUrl('template', template)} alt={template} className="template-thumb" />
+                              <div className="template-overlay">{enabledDefaultTemplates.includes(template) ? '✅ Enabled (Click to Disable)' : 'Click to Enable'}</div>
+                              <div className="template-name">{template}</div>
+                              {isPrivileged && <button className="template-delete" onClick={(e) => { e.stopPropagation(); handleDeleteTemplate(template); }} title={`Delete ${template}`}>&times;</button>}
+                              <button className="btn-pb-icon" style={{ position: 'absolute', top: '6px', right: '34px' }} onClick={(e) => { e.stopPropagation(); handleSelectTemplateForEditing(template); }} title="Edit Template Text/Effects">✎</button>
                             </div>
-                            <div className="template-actions">
-                                <button className="template-action-btn" onClick={(e) => { e.stopPropagation(); handleSelectTemplateForEditing(template); }} title="Edit Template Text/Effects">✎</button>
-                            </div>
-                            <p className="template-name" onClick={() => handleToggleDefaultTemplate(template)}>{template}</p>
-                          </div>
-                        ))}
-                        {defaultTemplates.length === 0 && <p style={{ color: 'var(--text-muted)' }}>No default templates found.</p>}
+                          ))}
+                          {defaultTemplates.length === 0 && <div className="empty-state" style={{ height: 'auto', padding: '24px 12px' }}><p>No default templates found.</p></div>}
+                        </div>
                       </div>
                     </div>
-                    
                   </div>
                 </div>
-              </>
+              </div>
             )}
           </div>
         </main>
       )}
-
-      <style>{`
-        .template-item.enabled .template-thumbnail { border: 3px solid var(--btn-primary); }
-        .template-item.enabled .template-name { color: var(--btn-primary); font-weight: bold; }
-      `}</style>
 
       {showFolderModal && (
         <div className="modal-overlay" onClick={() => setShowFolderModal(false)}>
