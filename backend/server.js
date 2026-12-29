@@ -41,13 +41,13 @@ const adminMiddleware = (req, res, next) => {
 app.use(adminMiddleware);
 
 // --- 2. Define folder paths and ensure they exist ---
-const cameraFolder = path.join(__dirname, 'camera_folder');
+const cameraFolder = process.env.CAMERA_FOLDER || path.join(__dirname, 'camera_folder');
 const templatesFolder = path.join(__dirname, 'templates');
 const defaultsFolder = path.join(__dirname, 'defaults');
 const outputsFolder = path.join(__dirname, 'outputs');
-const thumbnailsFolder = path.join(__dirname, 'thumbnails');
-const lutsFolder = path.join(__dirname, 'luts');
-const configFilePath = path.join(__dirname, 'config.json');
+const thumbnailsFolder = process.env.THUMBNAILS_FOLDER || path.join(__dirname, 'thumbnails');
+const lutsFolder = process.env.LUTS_FOLDER || path.join(__dirname, 'luts');
+const configFilePath = process.env.CONFIG_PATH || path.join(__dirname, 'config.json');
 
 [cameraFolder, templatesFolder, defaultsFolder, outputsFolder, thumbnailsFolder, lutsFolder].forEach(folder => {
     if (!fs.existsSync(folder)) {
