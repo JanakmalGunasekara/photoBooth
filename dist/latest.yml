@@ -1,8 +1,8 @@
 version: 1.0.0
 files:
   - url: PhotoBooth-Setup-1.0.0.exe
-    sha512: xktZPtDzw0sBgQTzWk6Z/w/FFkhoCjE68gzlqqvvCIgHCqQ+c5yAwfxTNhkGfntn3u5C972HkHnsxgRdwg/pcQ==
-    size: 163345833
+    sha512: +YVPDVvR8McigbgwZsu3mpxLwkxgNBHmiF7FtaNaRekv/oFypHMHaY1Y/fiFXTtp7HoFlXuuhuYy6K9nkIuNOA==
+    size: 171823591
 path: PhotoBooth-Setup-1.0.0.exe
-sha512: xktZPtDzw0sBgQTzWk6Z/w/FFkhoCjE68gzlqqvvCIgHCqQ+c5yAwfxTNhkGfntn3u5C972HkHnsxgRdwg/pcQ==
-releaseDate: '2026-12-29T10:59:32.168Z'
+sha512: +YVPDVvR8McigbgwZsu3mpxLwkxgNBHmiF7FtaNaRekv/oFypHMHaY1Y/fiFXTtp7HoFlXuuhuYy6K9nkIuNOA==
+releaseDate: '2026-12-29T12:45:45.868Z'

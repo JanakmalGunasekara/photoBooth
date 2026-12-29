@@ -33,7 +33,20 @@
       "preload.cjs"
     ],
     "extraResources": [
-      { "from": "backend", "to": "backend", "filter": ["**/*"] }
+      {
+        "from": "backend",
+        "to": "backend",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "frontend/dist",
+        "to": "frontend/dist",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "asarUnpack": [
       "backend/node_modules/sharp/**/*",
