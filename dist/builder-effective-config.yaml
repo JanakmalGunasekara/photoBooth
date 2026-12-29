@@ -1,0 +1,27 @@
+directories:
+  output: dist
+  buildResources: build
+appId: com.photobooth.app
+productName: PhotoBooth
+files:
+  - filter:
+      - electron/**/*
+      - frontend/dist/**/*
+      - package.json
+      - preload.cjs
+extraResources:
+  - from: backend
+    to: backend
+    filter:
+      - '**/*'
+      - '!node_modules/**/*'
+asarUnpack:
+  - backend/node_modules/sharp/**/*
+  - backend/node_modules/@img/**/*
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+electronVersion: 33.4.11

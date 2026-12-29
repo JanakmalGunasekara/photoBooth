@@ -6,10 +6,18 @@ const http = require('http');
 const { spawn, execFile } = require('child_process');
 const net = require('net');
 
+// Single instance lock: only one PhotoBooth instance may run.
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+    app.quit();
+    return;
+}
+
 let mainWindow = null;
 let backendProcess = null;
 let staticServer = null;
 let quitting = false;
+let backendStderr = '';
 
 const isDev = !app.isPackaged;
 const backendDir = isDev ? path.join(__dirname, '..', 'backend') : path.join(process.resourcesPath, 'backend');
@@ -52,6 +60,7 @@ function startBackend() {
     return new Promise((resolve, reject) => {
         const env = {
             ...process.env,
+            ELECTRON_RUN_AS_NODE: '1',
             PORT: '5000',
             CONFIG_PATH: configFilePath,
             LUTS_FOLDER: lutsFolder,
@@ -64,11 +73,16 @@ function startBackend() {
             stdio: ['ignore', 'pipe', 'pipe']
         });
         backendProcess.stdout.on('data', d => process.stdout.write('[backend] ' + d));
-        backendProcess.stderr.on('data', d => process.stderr.write('[backend] ' + d));
+        backendProcess.stderr.on('data', d => {
+            backendStderr += d.toString();
+            process.stderr.write('[backend] ' + d);
+        });
         backendProcess.on('exit', (code, signal) => {
             if (!quitting) {
-                if (!settled) done(reject, new Error(`Backend exited early (code ${code}, signal ${signal}) before port 5000 was ready`));
-                else if (code !== 0) console.error('Backend exited with code', code);
+                if (!settled) {
+                    const reason = backendStderr.trim() || `code ${code}, signal ${signal}`;
+                    done(reject, new Error(`Backend exited early before port 5000 was ready (${reason})`));
+                } else if (code !== 0) console.error('Backend exited with code', code);
             }
         });
         backendProcess.on('error', err => done(reject, err));
@@ -120,8 +134,9 @@ async function bootstrap() {
 
 app.whenReady().then(bootstrap).catch(err => {
     console.error('Bootstrap failed:', err);
-    dialog.showErrorBox('Startup error', String(err));
-    app.quit();
+    const detail = [err && err.message ? err.message : String(err), backendStderr.trim()].filter(Boolean).join('\n\n');
+    dialog.showErrorBox('Startup error', detail);
+    app.exit(1);
 });
 
 app.on('before-quit', () => { quitting = true; });
