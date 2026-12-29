@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import LutSettings from './components/LutSettings';
 import { io } from 'socket.io-client';
 import './App.css';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
@@ -2381,24 +2382,8 @@ const handleSaveConfig = async () => {
                       <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', marginBottom: '15px'}}>
                           <div style={{display:'flex', flexWrap:'wrap', gap:'6px', background:'var(--input-bg)', padding:'4px', borderRadius:'8px'}}>
                               <button onClick={()=>setActiveEditorTab('areas')} className={activeEditorTab==='areas'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Areas</button>
-                              {!isDefaultTemplate || isPrivileged ? (
-                                  <>
-                                      <button onClick={()=>setActiveEditorTab('shapes')} className={activeEditorTab==='shapes'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Shapes</button>
-                                      <button onClick={()=>setActiveEditorTab('format')} className={activeEditorTab==='format'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Format</button>
-                                      <button onClick={()=>setActiveEditorTab('effects')} className={activeEditorTab==='effects'?'approve-btn':'secondary-btn'} style={{padding:'4px 10px', fontSize:'0.85rem'}}>Effects</button>
-                                  </>
-                              ) : (
-                                  <span style={{padding: '4px 10px', fontSize:'0.85rem', color: 'var(--text-muted)', cursor: 'not-allowed'}} title="Admin/Developer only">🔒 Shapes/Format/Effects</span>
-                              )}
-                          </div>
-                          {!isDefaultTemplate || isPrivileged ? (
-                              <button onClick={handleAddText} className="secondary-btn" type="button" title="Add a new text element" style={{ padding: '4px 8px', fontSize: '0.8rem' }}>
-                                  + Add Text
-                              </button>
-                           ) : (
-                               <span style={{padding: '4px 10px', fontSize:'0.85rem', color: 'var(--text-muted)', cursor: 'not-allowed'}} title="Admin/Developer only">🔒 Shapes/Format/Effects</span>
-                           )}
-                      </div>
+                           </div>
+                       </div>
                       
                       {activeEditorTab === 'areas' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
@@ -2790,7 +2775,7 @@ const handleSaveConfig = async () => {
                           </div>
                       ) : activeEditorTab !== 'shapes' && (
                           <div style={{ textAlign: 'center', padding: '20px', background: 'var(--item-bg)', borderRadius: '8px', border: '1px dashed var(--border-color)' }}>
-                              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>Select a text on the image to edit it, or click "+ Add Text".</p>
+
                           </div>
                       )}
                   </div>
@@ -3166,6 +3151,7 @@ const handleSaveConfig = async () => {
                           {isProcessing ? 'Setting…' : 'Set Watch Folder'}
                         </button>
                       </div>
+                      <LutSettings apiBase={BACKEND_URL} />
                     </div>
                   </div>
                 </div>
@@ -3175,7 +3161,7 @@ const handleSaveConfig = async () => {
                   {/* Card: My Templates */}
                   <div className="settings-card">
                     <div className="settings-card-header">
-                      <h2>My Templates</h2>
+                       <h2>Templates</h2>
                     </div>
                     <div className="settings-card-body">
                       <div className="template-upload-row">
@@ -3183,7 +3169,7 @@ const handleSaveConfig = async () => {
                         <input type="file" id="template-upload" accept="image/png, image/jpeg" onChange={handleTemplateUpload} disabled={isProcessing} />
                       </div>
                       <div className="template-section">
-                        <div className="template-section-title">Custom Templates</div>
+
                         <div className="template-gallery-grid">
                           {customTemplates.map(template => (
                             <div key={template} className="template-item-card" onClick={() => handleSelectTemplateForEditing(template)}>
@@ -3200,35 +3186,6 @@ const handleSaveConfig = async () => {
                     </div>
                   </div>
 
-                  {/* Card: Default Templates */}
-                  <div className="settings-card">
-                    <div className="settings-card-header">
-                      <h2>Default Templates</h2>
-                    </div>
-                    <div className="settings-card-body">
-                      {isPrivileged && (
-                        <div className="template-upload-row">
-                          <label htmlFor="default-template-upload" className={`upload-btn ${isProcessing ? 'disabled' : ''}`} style={{fontSize: '0.75rem', padding: '4px 8px'}}>{isProcessing ? '…' : '📂 Browse…'}</label>
-                          <input type="file" id="default-template-upload" accept="image/png, image/jpeg" onChange={handleDefaultTemplateUpload} disabled={isProcessing} />
-                        </div>
-                      )}
-                      <div className="template-section">
-                        <div className="template-section-title">Default Templates</div>
-                        <div className="template-gallery-grid">
-                          {defaultTemplates.map(template => (
-                            <div key={template} className={`template-item-card ${enabledDefaultTemplates.includes(template) ? 'selected' : ''}`} onClick={() => handleToggleDefaultTemplate(template)}>
-                              <img src={getAssetUrl('template', template)} alt={template} className="template-thumb" />
-                              <div className="template-overlay">{enabledDefaultTemplates.includes(template) ? '✅ Enabled (Click to Disable)' : 'Click to Enable'}</div>
-                              <div className="template-name">{template}</div>
-                              {isPrivileged && <button className="template-delete" onClick={(e) => { e.stopPropagation(); handleDeleteTemplate(template); }} title={`Delete ${template}`}>&times;</button>}
-                              <button className="btn-pb-icon" style={{ position: 'absolute', top: '6px', right: '34px' }} onClick={(e) => { e.stopPropagation(); handleSelectTemplateForEditing(template); }} title="Edit Template Text/Effects">✎</button>
-                            </div>
-                          ))}
-                          {defaultTemplates.length === 0 && <div className="empty-state" style={{ height: 'auto', padding: '24px 12px' }}><p>No default templates found.</p></div>}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
                 </div>
               </div>
             )}

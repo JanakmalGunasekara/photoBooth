@@ -46,9 +46,10 @@ const templatesFolder = path.join(__dirname, 'templates');
 const defaultsFolder = path.join(__dirname, 'defaults');
 const outputsFolder = path.join(__dirname, 'outputs');
 const thumbnailsFolder = path.join(__dirname, 'thumbnails');
+const lutsFolder = path.join(__dirname, 'luts');
 const configFilePath = path.join(__dirname, 'config.json');
 
-[cameraFolder, templatesFolder, defaultsFolder, outputsFolder, thumbnailsFolder].forEach(folder => {
+[cameraFolder, templatesFolder, defaultsFolder, outputsFolder, thumbnailsFolder, lutsFolder].forEach(folder => {
     if (!fs.existsSync(folder)) {
         console.log(`Creating directory: ${folder}`);
         fs.mkdirSync(folder, { recursive: true });
@@ -67,6 +68,10 @@ if (fs.existsSync(configFilePath)) {
         console.error('Error reading config.json:', err);
     }
 }
+// Ensure LUT settings exist with safe defaults
+if (typeof templateConfigs.lutEnabled !== 'boolean') templateConfigs.lutEnabled = false;
+if (templateConfigs.activeLut === undefined) templateConfigs.activeLut = null;
+if (typeof templateConfigs.lutIntensity !== 'number') templateConfigs.lutIntensity = 100;
 
 // Always synchronize the defaultTemplateList with the contents of the defaults folder on startup
 try {
@@ -135,15 +140,22 @@ const getDisplayText = (t) => {
 // --- Thumbnail generation for fast gallery/preview loading ---
 const THUMB_WIDTH = 700;
 
-const generateThumbnail = (srcPath, name) => {
-    const destPath = path.join(thumbnailsFolder, name);
-    return sharp(srcPath)
-        .rotate()
-        .resize({ width: THUMB_WIDTH, fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 80 })
-        .toFile(destPath)
-        .then(() => console.log(`🖼️ Thumbnail generated: ${name}`))
-        .catch(err => console.error(`Thumbnail failed for ${name}:`, err.message));
+const generateThumbnail = async (srcPath, name) => {
+    try {
+        let pipeline = sharp(srcPath).rotate().resize({ width: THUMB_WIDTH, fit: 'inside', withoutEnlargement: true });
+        if (shouldApplyLut()) {
+            const lut = getCachedLut(templateConfigs.activeLut);
+            if (lut) {
+                const { data, info } = await pipeline.clone().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+                const graded = applyLutToBuffer(data, info, lut);
+                pipeline = sharp(graded, { raw: { width: info.width, height: info.height, channels: info.channels } });
+            }
+        }
+        await pipeline.jpeg({ quality: 80 }).toFile(path.join(thumbnailsFolder, name));
+        console.log(`🖼️ Thumbnail generated: ${name}${shouldApplyLut() ? ' (LUT applied)' : ''}`);
+    } catch (err) {
+        console.error(`Thumbnail failed for ${name}:`, err.message);
+    }
 };
 
 const ensureExistingThumbnails = () => {
@@ -285,7 +297,27 @@ const buildTextOverlay = (texts, width, height) => {
 
 
 // --- 3. Serve folders as static assets ---
-app.use('/photos', express.static(cameraFolder));
+app.get('/photos/:name', (req, res) => {
+    try {
+        const name = decodeURIComponent(req.params.name);
+        const src = path.join(cameraFolder, path.basename(name));
+        if (!fs.existsSync(src)) { console.error('photo not found', src); return res.status(404).json({ error: 'not found' }); }
+        if (!shouldApplyLut()) return res.sendFile(src);
+        const lut = getCachedLut(templateConfigs.activeLut);
+        if (!lut) { console.log('LUT missing for', templateConfigs.activeLut); return res.sendFile(src); }
+        sharp(src).rotate().ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+            .then(({ data, info }) => {
+                const graded = applyLutToBuffer(data, info, lut);
+                if (!Buffer.isBuffer(graded)) throw new Error('applyLutToBuffer did not return a Buffer');
+                return sharp(graded, { raw: { width: info.width, height: info.height, channels: info.channels } }).jpeg({ quality: 90 }).toBuffer();
+            })
+            .then(buf => { if (!buf || !buf.length) throw new Error('empty graded buffer'); res.set('Content-Type', 'image/jpeg'); res.end(buf); })
+            .catch(err => { console.error('graded photo failed', err.message); res.sendFile(src); });
+    } catch (err) {
+        console.error('photo route error', err.message);
+        res.status(500).json({ error: 'photo error' });
+    }
+});
 app.use('/outputs', express.static(outputsFolder));
 app.use('/templates', express.static(templatesFolder));
 app.use('/defaults', express.static(defaultsFolder));
@@ -385,29 +417,76 @@ function startWatcher(folderPath) {
             });
         };
 
+        const inProgress = new Set();
         // Function to retry copying if the file is locked by the camera software
-        const copyWithRetry = (src, dest, retries = 20, delay = 1000) => {
-            if (path.resolve(src) === path.resolve(dest)) {
-                console.log(`✅ File is already in the camera folder. Skipping copy.`);
-                generateThumbnail(dest, path.basename(dest)).then(() => handleSuccessfulAdd(fileName));
-                return;
-            }
-
-            fs.copyFile(src, dest, (err) => {
-                if (err) {
-                    if (retries > 0) {
-                        console.log(`⏳ File might be locked, retrying in ${delay}ms... (${retries} attempts left)`);
-                        setTimeout(() => copyWithRetry(src, dest, retries - 1, delay), delay);
-                    } else {
-                        console.error(`❌ Error copying file after retries: ${err}`);
-                    }
+        const copyWithRetry = async (src, dest, retries = 20, delay = 1000) => {
+            const base = path.basename(dest);
+            if (inProgress.has(base)) return;
+            inProgress.add(base);
+            try {
+                if (path.resolve(src) === path.resolve(dest)) {
+                    console.log(`✅ File is already in the camera folder. Skipping copy.`);
+                    generateThumbnail(dest, base).then(() => handleSuccessfulAdd(fileName));
                     return;
                 }
-                console.log(`✅ Copied ${fileName} to internal camera folder for serving.`);
-                generateThumbnail(destinationPath, fileName).then(() => handleSuccessfulAdd(fileName));
-            });
-        };
+                // ensure dest dir exists
+                fs.mkdirSync(path.dirname(dest), { recursive: true });
+                // wait for stable size > 0
+                let lastSize = -1, stable = 0;
+                for (let i = 0; i < 30; i++) {
+                    try {
+                        const st = fs.statSync(src);
+                        if (st.size > 0 && st.size === lastSize) { stable++; if (stable >= 2) break; }
+                        else { stable = 0; lastSize = st.size; }
+                    } catch (e) {}
+                    await new Promise(r => setTimeout(r, 500));
+                }
+                const srcSize = fs.statSync(src).size;
+                console.log(`src size=${srcSize} code/errno pending`);
 
+                const doCopy = async () => {
+                    try {
+                        await fs.promises.copyFile(src, dest);
+                    } catch (err) {
+                        console.error(`copyFile failed code=${err.code} errno=${err.errno} syscall=${err.syscall} srcSize=${srcSize}`);
+                        if (['UNKNOWN','EBUSY','EPERM','EACCES'].includes(err.code)) {
+                            // fallback stream copy
+                            const tmp = dest + '.tmp';
+                            await new Promise((resolve, reject) => {
+                                const rs = fs.createReadStream(src);
+                                const ws = fs.createWriteStream(tmp);
+                                rs.on('error', reject);
+                                ws.on('error', reject);
+                                ws.on('finish', resolve);
+                                rs.pipe(ws);
+                            });
+                            fs.renameSync(tmp, dest);
+                        } else {
+                            throw err;
+                        }
+                    }
+                };
+
+                let attempts = retries;
+                while (attempts > 0) {
+                    try {
+                        await doCopy();
+                        break;
+                    } catch (err) {
+                        console.error(`copy attempt failed code=${err.code} errno=${err.errno} syscall=${err.syscall} srcSize=${srcSize}`);
+                        attempts--;
+                        if (attempts <= 0) throw err;
+                        await new Promise(r => setTimeout(r, delay));
+                    }
+                }
+                console.log(`✅ Copied ${fileName} to internal camera folder for serving.`);
+                generateThumbnail(dest, base).then(() => handleSuccessfulAdd(fileName));
+            } catch (err) {
+                console.error(`❌ Error copying file after retries: code=${err.code} errno=${err.errno} syscall=${err.syscall}`);
+            } finally {
+                inProgress.delete(base);
+            }
+        };
         copyWithRetry(filePath, destinationPath);
     }).on('error', (error) => {
         console.error(`Watcher error (ignoring): ${error.message}`);
@@ -905,6 +984,126 @@ app.post('/api/print', async (req, res) => {
         console.error(error);
         res.status(500).json({ error: 'Image finalization failed.', details: error.message });
     }
+});
+
+const lutCache = new Map();
+function parseCube(text) {
+    const lines = text.split(/\r?\n/);
+    let size = 0, domainMin = [0,0,0], domainMax = [1,1,1];
+    const data = [];
+    for (const raw of lines) {
+        const line = raw.trim();
+        if (!line || line.startsWith('#')) continue;
+        const m = line.match(/^LUT_3D_SIZE\s+(\d+)/i);
+        if (m) { size = parseInt(m[1], 10); continue; }
+        const mn = line.match(/^DOMAIN_MIN\s+([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)/i);
+        if (mn) { domainMin = [parseFloat(mn[1]), parseFloat(mn[2]), parseFloat(mn[3])]; continue; }
+        const mx = line.match(/^DOMAIN_MAX\s+([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)/i);
+        if (mx) { domainMax = [parseFloat(mx[1]), parseFloat(mx[2]), parseFloat(mx[3])]; continue; }
+        const nums = line.split(/\s+/).map(parseFloat);
+        if (nums.length >= 3 && !isNaN(nums[0])) data.push([nums[0], nums[1], nums[2]]);
+    }
+    return { size, domainMin, domainMax, data };
+}
+function getCachedLut(filename) {
+    if (lutCache.has(filename)) return lutCache.get(filename);
+    const fp = path.join(lutsFolder, filename);
+    if (!fs.existsSync(fp)) { console.error('LUT file not found:', fp); return null; }
+    const parsed = parseCube(fs.readFileSync(fp, 'utf8'));
+    lutCache.set(filename, parsed);
+    return parsed;
+}
+function shouldApplyLut() {
+    return templateConfigs.lutEnabled === true && !!templateConfigs.activeLut;
+}
+function applyLutToBuffer(buf, info, lut) {
+    if (!lut || !lut.size) return buf;
+    try {
+        const { width, height, channels } = info;
+        const out = Buffer.from(buf);
+        const size = lut.size, scale = size - 1;
+        const dm = lut.domainMin, dM = lut.domainMax;
+        for (let i = 0; i < width * height; i++) {
+            const idx = i * channels;
+            let r = out[idx] / 255, g = out[idx+1] / 255, b = out[idx+2] / 255;
+            r = (r - dm[0]) / (dM[0] - dm[0]);
+            g = (g - dm[1]) / (dM[1] - dm[1]);
+            b = (b - dm[2]) / (dM[2] - dm[2]);
+            r = Math.max(0, Math.min(1, r)); g = Math.max(0, Math.min(1, g)); b = Math.max(0, Math.min(1, b));
+            const rf = r * scale, gf = g * scale, bf = b * scale;
+            const r0 = Math.floor(rf), g0 = Math.floor(gf), b0 = Math.floor(bf);
+            const r1 = Math.min(size-1, r0+1), g1 = Math.min(size-1, g0+1), b1 = Math.min(size-1, b0+1);
+            const dr = rf - r0, dg = gf - g0, db = bf - b0;
+            const i000 = ((b0 * size + g0) * size + r0);
+            const i100 = ((b0 * size + g0) * size + r1);
+            const i010 = ((b0 * size + g1) * size + r0);
+            const i110 = ((b0 * size + g1) * size + r1);
+            const i001 = ((b1 * size + g0) * size + r0);
+            const i101 = ((b1 * size + g0) * size + r1);
+            const i011 = ((b1 * size + g1) * size + r0);
+            const i111 = ((b1 * size + g1) * size + r1);
+            const c000 = lut.data[i000] || [r,g,b];
+            const c100 = lut.data[i100] || [r,g,b];
+            const c010 = lut.data[i010] || [r,g,b];
+            const c110 = lut.data[i110] || [r,g,b];
+            const c001 = lut.data[i001] || [r,g,b];
+            const c101 = lut.data[i101] || [r,g,b];
+            const c011 = lut.data[i011] || [r,g,b];
+            const c111 = lut.data[i111] || [r,g,b];
+            const lr = c000[0]*(1-dr)*(1-dg)*(1-db) + c100[0]*dr*(1-dg)*(1-db) + c010[0]*(1-dr)*dg*(1-db) + c110[0]*dr*dg*(1-db) + c001[0]*(1-dr)*(1-dg)*db + c101[0]*dr*(1-dg)*db + c011[0]*(1-dr)*dg*db + c111[0]*dr*dg*db;
+            const lg = c000[1]*(1-dr)*(1-dg)*(1-db) + c100[1]*dr*(1-dg)*(1-db) + c010[1]*(1-dr)*dg*(1-db) + c110[1]*dr*dg*(1-db) + c001[1]*(1-dr)*(1-dg)*db + c101[1]*dr*(1-dg)*db + c011[1]*(1-dr)*dg*db + c111[1]*dr*dg*db;
+            const lb = c000[2]*(1-dr)*(1-dg)*(1-db) + c100[2]*dr*(1-dg)*(1-db) + c010[2]*(1-dr)*dg*(1-db) + c110[2]*dr*dg*(1-db) + c001[2]*(1-dr)*(1-dg)*db + c101[2]*dr*(1-dg)*db + c011[2]*(1-dr)*dg*db + c111[2]*dr*dg*db;
+            const intensity = (templateConfigs.lutIntensity || 100) / 100;
+            out[idx] = Math.round((r*255)*(1-intensity) + (lr*255)*intensity);
+            out[idx+1] = Math.round((g*255)*(1-intensity) + (lg*255)*intensity);
+            out[idx+2] = Math.round((b*255)*(1-intensity) + (lb*255)*intensity);
+        }
+        return out;
+    } catch (err) {
+        console.error('applyLutToBuffer failed:', err.message);
+        return buf;
+    }
+}
+
+app.get('/api/luts', (req, res) => {
+    const files = fs.readdirSync(lutsFolder).filter(f => /\.cube$/i.test(f));
+    res.json({ files, lutEnabled: !!templateConfigs.lutEnabled, activeLut: templateConfigs.activeLut || null, lutIntensity: templateConfigs.lutIntensity ?? 100 });
+});
+
+const lutUpload = multer({ dest: lutsFolder, limits: { fileSize: 50 * 1024 * 1024 } });
+app.post('/api/luts/upload', lutUpload.single('file'), (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'No file' });
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    if (ext !== '.cube') { fs.unlinkSync(req.file.path); return res.status(400).json({ error: 'Only .cube files' }); }
+    const safe = path.basename(req.file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const dest = path.join(lutsFolder, safe);
+    fs.renameSync(req.file.path, dest);
+    lutCache.delete(safe);
+    res.json({ success: true, filename: safe });
+});
+
+app.post('/api/luts/settings', (req, res) => {
+    const { lutEnabled, activeLut, lutIntensity } = req.body || {};
+    if (typeof lutEnabled === 'boolean') templateConfigs.lutEnabled = lutEnabled;
+    if (activeLut === null || typeof activeLut === 'string') templateConfigs.activeLut = activeLut;
+    if (typeof lutIntensity === 'number') templateConfigs.lutIntensity = Math.max(0, Math.min(100, lutIntensity));
+    fs.writeFileSync(configFilePath, JSON.stringify(templateConfigs, null, 2));
+    try { fs.readdirSync(thumbnailsFolder).forEach(f => fs.unlinkSync(path.join(thumbnailsFolder, f))); } catch (e) {}
+    try {
+        const files = fs.readdirSync(cameraFolder).filter(f => /\.(jpe?g|png)$/i.test(f));
+        files.forEach(f => generateThumbnail(path.join(cameraFolder, f), f));
+    } catch (e) { console.error('regen thumbs failed', e); }
+    io.emit('lutUpdated', { lutEnabled: templateConfigs.lutEnabled, activeLut: templateConfigs.activeLut, lutIntensity: templateConfigs.lutIntensity });
+    res.json({ success: true });
+});
+
+app.delete('/api/luts/:filename', (req, res) => {
+    const filename = path.basename(req.params.filename);
+    const fp = path.join(lutsFolder, filename);
+    if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    lutCache.delete(filename);
+    if (templateConfigs.activeLut === filename) { templateConfigs.activeLut = null; templateConfigs.lutEnabled = false; fs.writeFileSync(configFilePath, JSON.stringify(templateConfigs, null, 2)); }
+    res.json({ success: true });
 });
 
 // Root endpoint for health check
