@@ -1,8 +1,8 @@
 directories:
   output: dist
   buildResources: build
-appId: com.photobooth.app
-productName: PhotoBooth
+appId: com.kompulpure.photobooth
+productName: KOLOMPURE-PHOTOBOOTH
 files:
   - filter:
       - electron/**/*
@@ -23,6 +23,7 @@ asarUnpack:
   - backend/node_modules/@img/**/*
 win:
   target: nsis
+  icon: frontend/public/Logo.png
 nsis:
   oneClick: false
   perMachine: false

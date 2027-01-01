@@ -1,8 +1,8 @@
 version: 1.0.0
 files:
-  - url: PhotoBooth-Setup-1.0.0.exe
-    sha512: bzA0p723iMJc2DlHt2eQrlUEaxmMatadzRsso2Cey8QqUXmeEH+o42eU6HASUPN+CDXB7nt2COj98QSClsrbjA==
-    size: 176158655
-path: PhotoBooth-Setup-1.0.0.exe
-sha512: bzA0p723iMJc2DlHt2eQrlUEaxmMatadzRsso2Cey8QqUXmeEH+o42eU6HASUPN+CDXB7nt2COj98QSClsrbjA==
-releaseDate: '2026-12-29T12:56:41.747Z'
+  - url: KOLOMPURE-PHOTOBOOTH-Setup-1.0.0.exe
+    sha512: +Hj6v6hFh5o+E2dfRMTSeamMf7ZUag3JyxuLzenfLtrzJjk4QRjN9VfYFwZAo3w+bkWPgDfzWXZBAvthwEH5tg==
+    size: 178634956
+path: KOLOMPURE-PHOTOBOOTH-Setup-1.0.0.exe
+sha512: +Hj6v6hFh5o+E2dfRMTSeamMf7ZUag3JyxuLzenfLtrzJjk4QRjN9VfYFwZAo3w+bkWPgDfzWXZBAvthwEH5tg==
+releaseDate: '2027-01-01T19:34:42.771Z'

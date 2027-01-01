@@ -118,10 +118,13 @@ function startStaticServer() {
 function createWindow() {
     mainWindow = new BrowserWindow({
         width: 1280, height: 800, show: false,
+        title: 'KOLOMPURE-PHOTOBOOTH',
+        icon: path.join(__dirname, '../frontend/public/Logo.png'),
         webPreferences: { nodeIntegration: false, contextIsolation: true }
     });
     mainWindow.loadURL('http://127.0.0.1:5173/');
     mainWindow.once('ready-to-show', () => { mainWindow.show(); });
+    mainWindow.on('page-title-updated', (e) => e.preventDefault());
     mainWindow.on('closed', () => { mainWindow = null; });
 }
 

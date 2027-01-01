@@ -5,9 +5,53 @@ import './App.css';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import Auth from './Auth';
 import UpdatePassword from './UpdatePassword';
-import photoboothLogo from './assets/photoboothlogo.png';
+import photoboothLogo from './assets/Logo.png';
 
 const BACKEND_URL = 'http://localhost:5000'; // Define your backend URL
+
+const normalizeFolderPath = (input) => {
+  if (!input) return '';
+  const raw = String(input).trim();
+  if (!raw) return '';
+
+  const isUnc = raw.startsWith('\\\\') || raw.startsWith('//');
+  const usesBackslashes = raw.includes('\\') || isUnc;
+  let p = raw.replace(/\\/g, '/');
+  let root = '';
+  let rest = p;
+
+  if (isUnc) {
+    const match = p.match(/^\/\/([^\/]+)\/([^/]*)(\/.*)?$/);
+    if (!match) return raw;
+    root = `//${match[1]}/${match[2]}/`;
+    rest = (match[3] || '').replace(/^\//, '');
+  } else if (/^[A-Za-z]:\//.test(p)) {
+    root = p.slice(0, 3);
+    rest = p.slice(3);
+  } else if (p.startsWith('/')) {
+    root = '/';
+    rest = p.slice(1);
+  } else {
+    return raw;
+  }
+
+  const segments = rest.split('/').filter(Boolean);
+  const resolved = [];
+  for (const segment of segments) {
+    if (segment === '.') continue;
+    if (segment === '..') {
+      if (resolved.length > 0 && resolved[resolved.length - 1] !== '..') resolved.pop();
+      else if (!root) resolved.push('..');
+    } else {
+      resolved.push(segment);
+    }
+  }
+
+  let result = root + resolved.join('/');
+  if (usesBackslashes && !isUnc) result = result.replace(/\//g, '\\');
+  if (isUnc) result = result.replace(/^\/\//, '\\\\').replace(/\//g, '\\');
+  return result || (root === '/' ? '/' : root);
+};
 
 const getDisplayText = (t) => {
     const lines = (t.text || '').split('\n');
@@ -167,16 +211,18 @@ function App() {
   const [liveTemplateBoxes, setLiveTemplateBoxes] = useState([]); // To preview layout in live mode
   const [livePreviewScale, setLivePreviewScale] = useState(1);
   const [livePreviewDims, setLivePreviewDims] = useState({ width: 1000, height: 1000 });
+  const [draggingPhotoIndex, setDraggingPhotoIndex] = useState(null);
   const [printers, setPrinters] = useState([]);
   const [selectedPrinter, setSelectedPrinter] = useState('');
   const [printCopies, setPrintCopies] = useState(1);
   const [emailAddress, setEmailAddress] = useState('');
   const [templates, setTemplates] = useState([]);
-  const [activeTemplate, setActiveTemplate] = useState('');
+  const [activeTemplate, setActiveTemplate] = useState(() => localStorage.getItem('activeTemplate') || '');
   const [enabledDefaultTemplates, setEnabledDefaultTemplates] = useState([]);
   const [cameraFolderPath, setCameraFolderPath] = useState('');
   const [appConfig, setAppConfig] = useState({});
   const [toast, setToast] = useState(null); // {message, type: 'success'|'error'}
+  const [imgDims, setImgDims] = useState({ width: 0, height: 0 });
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -186,6 +232,7 @@ function App() {
   // Web-based Folder Browser State
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [browsePath, setBrowsePath] = useState('');
+  const [parentDir, setParentDir] = useState('');
   const [subDirs, setSubDirs] = useState([]);
 
   // Template Setup Mode State
@@ -238,6 +285,13 @@ function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', isDarkMode ? 'dark' : 'light');
   }, [isDarkMode]);
+
+  // Persist selected template so it survives reloads/session resets.
+  useEffect(() => {
+    if (activeTemplate) {
+      localStorage.setItem('activeTemplate', activeTemplate);
+    }
+  }, [activeTemplate]);
 
   // --- Auth State Change Listener ---
   useEffect(() => {
@@ -325,7 +379,9 @@ function App() {
           templateList = await templateRes.json();
           setTemplates(templateList);
           if (templateList.length > 0) {
-            setActiveTemplate(templateList[0]);
+            const saved = localStorage.getItem('activeTemplate');
+            const restored = saved && templateList.includes(saved) ? saved : templateList[0];
+            setActiveTemplate(restored);
           }
         }
 
@@ -472,6 +528,7 @@ function App() {
 
     const handleMouseUp = () => {
         dragRef.current.isDragging = false;
+        setDraggingPhotoIndex(null);
     };
 
     if (mode === 'live') {
@@ -597,17 +654,24 @@ function App() {
   const requiredPhotos = activeTemplate ? (activeTemplateConfig.areas ? activeTemplateConfig.areas.length : (activeTemplateConfig.x ? 1 : 1)) : 0;
 
   useEffect(() => {
-    // If the currently active template is no longer available (e.g., it was disabled),
-    // switch to the first available template.
-    if (activeTemplate && !availableTemplatesForLive.includes(activeTemplate)) {
-      setActiveTemplate(availableTemplatesForLive[0] || '');
-    } else if (activeTemplate) {
-      // Otherwise, just reset selections for the new template
-      setSelectedPhotos([]);
-      setLiveTemplateBoxes([]);
-      setPhotoPositions([]);
+    if (templates.length === 0) return;
+    const saved = localStorage.getItem('activeTemplate');
+    const isValid = (name) => templates.includes(name);
+
+    // Restore/keep selection: prefer current valid, then saved valid, then first template.
+    if (activeTemplate && isValid(activeTemplate)) return;
+    const restored = (saved && isValid(saved)) ? saved : (templates[0] || '');
+    if (restored && restored !== activeTemplate) {
+      setActiveTemplate(restored);
     }
-  }, [activeTemplate, availableTemplatesKey]);
+  }, [templates, activeTemplate]);
+
+  useEffect(() => {
+    // Reset selections when the active template changes (slots differ per template).
+    setSelectedPhotos([]);
+    setLiveTemplateBoxes([]);
+    setPhotoPositions([]);
+  }, [activeTemplate]);
 
   const togglePhotoSelection = (photoName) => {
      if (selectedPhotos.includes(photoName)) {
@@ -1480,7 +1544,8 @@ const handleSaveConfig = async () => {
 
   const handlePhotoDragStart = (e, index) => {
       // Prevent standard browser dragging on images
-      if (e.cancelable && e.type !== 'touchstart') e.preventDefault(); 
+      if (e.cancelable && e.type !== 'touchstart') e.preventDefault();
+      setDraggingPhotoIndex(index);
       dragRef.current = {
           isDragging: true,
           index,
@@ -1591,12 +1656,30 @@ const handleSaveConfig = async () => {
       const res = await apiFetch(`${BACKEND_URL}/api/directories?dir=${encodeURIComponent(dir)}`);
       if (res.ok) {
         const data = await res.json();
-        setBrowsePath(data.currentDir);
+        setBrowsePath(normalizeFolderPath(data.currentDir));
+        setParentDir(normalizeFolderPath(data.parentDir || ''));
         setSubDirs(data.directories);
       }
     } catch (e) {
       console.error("Failed to fetch directories", e);
     }
+  };
+
+  const navigateFolderUp = () => {
+    if (parentDir) {
+      fetchDirectories(parentDir);
+    } else {
+      fetchDirectories(normalizeFolderPath(browsePath + '/..'));
+    }
+  };
+
+  const navigateFolderInto = (dirName) => {
+    fetchDirectories(normalizeFolderPath(`${browsePath}/${dirName}`));
+  };
+
+  const selectFolder = () => {
+    setCameraFolderPath(normalizeFolderPath(browsePath));
+    setShowFolderModal(false);
   };
 
   const handleSetCameraFolder = async () => {
@@ -1631,6 +1714,7 @@ const handleSaveConfig = async () => {
   useEffect(() => {
     const updateBoxes = () => {
       const img = document.getElementById('live-preview-img');
+      const wrap = document.querySelector('.template-preview-wrap');
       if (!img) return;
       const config = appConfig[activeTemplate];
       if (config) {
@@ -1640,13 +1724,37 @@ const handleSaveConfig = async () => {
         if (!naturalWidth || !naturalHeight) return;
         setLivePreviewDims({ width: naturalWidth, height: naturalHeight });
         setLivePreviewScale(rect.width / naturalWidth);
-        
-        // Helper to convert area to percentages (handles both pixel and percentage formats)
+        setImgDims({ width: naturalWidth, height: naturalHeight });
+
+        // Size the stage to fit the wrap while preserving the image aspect ratio.
+        // This prevents vertical overflow on landscape templates and keeps the
+        // overlay percentages 1:1 with the rendered image.
+        const stage = img.parentElement;
+        if (stage && stage.classList.contains('live-template-stage') && wrap) {
+          const wrapRect = wrap.getBoundingClientRect();
+          const availW = wrapRect.width;
+          const availH = wrapRect.height;
+          if (availW > 0 && availH > 0) {
+            const ratio = naturalWidth / naturalHeight;
+            let w = availW;
+            let h = w / ratio;
+            if (h > availH) {
+              h = availH;
+              w = h * ratio;
+            }
+            stage.style.width = `${w}px`;
+            stage.style.height = `${h}px`;
+          }
+        }
+
+        // Helper to convert area to percentages (handles both pixel and percentage formats).
+        // Percentages are always relative to the template's natural dimensions, and the
+        // overlay wrapper is sized to the rendered image, so they line up pixel-perfectly.
         const toPercent = (val, dim) => {
           // If val > 100, assume it's pixels; otherwise assume it's already a percentage
           return val > 100 ? (val / dim) * 100 : val;
         };
-        
+
         setLiveTemplateBoxes(areas.map(area => ({
            left: `${toPercent(area.x, naturalWidth)}%`,
            top: `${toPercent(area.y, naturalHeight)}%`,
@@ -1658,17 +1766,31 @@ const handleSaveConfig = async () => {
       }
     };
 
+    const updateBoxesFromImage = () => {
+      // The overlay percentages are relative to the <img> element, which now exactly
+      // matches the rendered image, so no extra scaling/offset math is needed.
+      updateBoxes();
+    };
+
     updateBoxes();
     const handleLoad = () => updateBoxes();
     window.addEventListener('template-loaded', handleLoad);
     window.addEventListener('resize', handleLoad);
-    
+
     let observer;
+    let imgObserver;
     setTimeout(() => {
         const liveWrapper = document.querySelector('.template-preview-wrap');
+        const img = document.getElementById('live-preview-img');
         if (liveWrapper && window.ResizeObserver) {
-            observer = new ResizeObserver(handleLoad);
+            observer = new ResizeObserver(updateBoxesFromImage);
             observer.observe(liveWrapper);
+        }
+        // Re-measure when the image itself is resized (e.g. it switches to fit the
+        // available panel height on portrait vs landscape templates).
+        if (img && window.ResizeObserver) {
+            imgObserver = new ResizeObserver(updateBoxesFromImage);
+            imgObserver.observe(img);
         }
     }, 100);
 
@@ -1676,6 +1798,7 @@ const handleSaveConfig = async () => {
         window.removeEventListener('template-loaded', handleLoad);
         window.removeEventListener('resize', handleLoad);
         if (observer) observer.disconnect();
+        if (imgObserver) imgObserver.disconnect();
     };
   }, [activeTemplate, appConfig, mode, isPreviewMode]);
 
@@ -1929,7 +2052,7 @@ const handleSaveConfig = async () => {
     return (
       <div className="auth-container">
         <div className="auth-form-container">
-          <h1 className="header">Photo Booth</h1>
+          <h1 className="header">KOLOMPURE-PHOTOBOOTH</h1>
           <p className="description">Loading...</p>
         </div>
       </div>
@@ -1966,7 +2089,7 @@ const handleSaveConfig = async () => {
           }}
           title={isDeveloperMode ? "Developer Mode is Active. Click 5 times to disable." : ""}
         >
-          <img src={photoboothLogo} alt="Photo Booth Logo" className="header-logo" />
+          <img src={photoboothLogo} alt="KOLOMPURE-PHOTOBOOTH Logo" className="header-logo" />
           {isDeveloperMode && <span className="dev-badge">(DEV MODE)</span>}
         </div>
         <div className="header-actions">
@@ -2049,9 +2172,6 @@ const handleSaveConfig = async () => {
                             onWheel={(e) => handleSlotWheel(e, idx)}
                           >
                             {renderSlotContent(photoItem, photoPositions[idx])}
-                            <span style={{ position: 'absolute', bottom: '2px', right: '4px', background: 'rgba(0,0,0,0.6)', color: 'white', padding: '1px 4px', borderRadius: '3px', fontSize: '0.7rem', zIndex: 25 }}>
-                              Slot {idx + 1}
-                            </span>
                           </div>
                         );
                       });
@@ -2103,7 +2223,9 @@ const handleSaveConfig = async () => {
               <div className="final-right">
                 <div className="final-panel">
                   <div className="final-panel-header">
-                    <button onClick={handleBackToSelection} disabled={isProcessing} className="pb-back" title="Back to Selection">⬅</button>
+                    <button onClick={handleBackToSelection} disabled={isProcessing} className="final-back-btn">
+                      ← Back
+                    </button>
                     <h2>Finalize</h2>
                   </div>
                   <div className="final-panel-body">
@@ -2229,70 +2351,110 @@ const handleSaveConfig = async () => {
                 <div className="template-stage-in-panel">
                   <div className="template-header">
                     <label htmlFor="template-select">Active Template:</label>
-                    <select id="template-select" value={activeTemplate} onChange={(e) => setActiveTemplate(e.target.value)} disabled={availableTemplatesForLive.length === 0 || isProcessing}>
+                    <select
+                      id="template-select"
+                      value={activeTemplate}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setActiveTemplate(v);
+                        if (v) localStorage.setItem('activeTemplate', v);
+                      }}
+                      disabled={availableTemplatesForLive.length === 0 || isProcessing}
+                    >
                       {availableTemplatesForLive.length > 0 ? availableTemplatesForLive.map(t => <option key={t} value={t}>{t}</option>) : <option>No templates enabled</option>}
                     </select>
                   </div>
                   <div className="template-preview-wrap">
-                    <div style={{ position: 'relative', display: 'inline-block', height: '100%', maxWidth: '100%' }}>
-                      <img 
-                        id="live-preview-img"
-                        src={getAssetUrl('template', activeTemplate)} 
-                        alt="Layout Preview"
-                        className="live-template-preview-img"
-                        style={{ display: 'block', position: 'relative', height: '100%', width: 'auto', maxWidth: '100%', objectFit: 'contain', zIndex: 30, pointerEvents: 'none' }}
-                        onLoad={() => window.dispatchEvent(new Event('template-loaded'))}
-                      />
+                    <div
+                      className="live-template-stage"
+                      style={{
+                        aspectRatio:
+                          livePreviewDims.width > 0 && livePreviewDims.height > 0
+                            ? `${livePreviewDims.width} / ${livePreviewDims.height}`
+                            : 'auto',
+                        maxWidth: '100%',
+                        maxHeight: '100%',
+                        width: 'auto',
+                        height: 'auto',
+                        position: 'relative',
+                      }}
+                    >
+                      {/* Slot photos (z-index 1): siblings of the template, painted below it. */}
                       {liveTemplateBoxes.map((box, idx) => {
                         const hasPhoto = selectedPhotos[idx];
+                        if (!hasPhoto) return null;
                         const pos = photoPositions[idx] || {x: 50, y: 50, scale: 1};
-
                         return (
-                          <div key={idx} className="live-template-box" 
-                            style={{ 
-                              left: box.left, top: box.top, width: box.width, height: box.height,
-                              background: hasPhoto ? 'transparent' : 'rgba(76, 175, 80, 0.4)',
-                              border: hasPhoto ? '2px solid rgba(255, 255, 255, 0.8)' : '2px dashed #4CAF50',
-                              overflow: 'hidden',
-                              cursor: hasPhoto ? 'grab' : 'default',
-                              padding: 0,
-                              zIndex: 20,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              position: 'absolute',
-                              borderRadius: 2
-                            }}
-                            onMouseDown={hasPhoto ? (e) => handlePhotoDragStart(e, idx) : undefined}
-                            onTouchStart={hasPhoto ? (e) => handlePhotoDragStart(e, idx) : undefined}
-                            onWheel={hasPhoto ? (e) => handleSlotWheel(e, idx) : undefined}
+                          <div
+                            key={`photo-${idx}`}
+                            className={`live-template-slot-photo ${draggingPhotoIndex === idx ? 'is-dragging' : ''}`}
+                            style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+                            onMouseDown={(e) => handlePhotoDragStart(e, idx)}
+                            onTouchStart={(e) => handlePhotoDragStart(e, idx)}
+                            onWheel={(e) => handleSlotWheel(e, idx)}
                           >
-                            {hasPhoto ? (
-                              <>
-                                <div style={{ width: '100%', height: '100%', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
-                                  {renderSlotContent(recentPhotos.find(p => p.name === selectedPhotos[idx]) || selectedPhotos[idx], pos)}
-                                </div>
-                                <button
-                                  className="delete-photo-btn"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleDeletePhoto(selectedPhotos[idx], e);
-                                  }}
-                                  title="Remove photo from this slot"
-                                  style={{ position: 'absolute', top: '2px', right: '2px', zIndex: 25 }}
-                                >&times;</button>
-                                <span style={{ position: 'absolute', bottom: '2px', right: '4px', background: 'rgba(0,0,0,0.6)', color: 'white', padding: '1px 4px', borderRadius: '3px', fontSize: '0.7rem', zIndex: 25 }}>
-                                  Slot {idx + 1}
-                                </span>
-                              </>
-                            ) : (
-                              <span style={{ position: 'absolute', bottom: '2px', right: '4px', background: 'rgba(0,0,0,0.6)', color: 'white', padding: '1px 4px', borderRadius: '3px', fontSize: '0.7rem', zIndex: 25 }}>
-                                Slot {idx + 1}
-                              </span>
-                            )}
+                            {renderSlotContent(recentPhotos.find(p => p.name === selectedPhotos[idx]) || selectedPhotos[idx], pos)}
                           </div>
                         );
                       })}
+                      {/* Slot outlines: dashed green when empty, subtle white border when filled.
+       Pointer-events: none and z-index auto so they never lift the photo
+       above the template artwork. */}
+                      {liveTemplateBoxes.map((box, idx) => {
+                        const hasPhoto = selectedPhotos[idx];
+                        return (
+                          <div
+                            key={`outline-${idx}`}
+                            className="live-template-box"
+                            style={{
+                              left: box.left, top: box.top, width: box.width, height: box.height,
+                              background: hasPhoto ? 'transparent' : 'rgba(76, 175, 80, 0.15)',
+                              border: hasPhoto ? '2px solid rgba(255, 255, 255, 0.8)' : '2px dashed #4CAF50',
+                              zIndex: 1,
+                            }}
+                          />
+                        );
+                      })}
+                      {/* Template PNG frame (z-index 2): above photos, clicks pass through. */}
+                      <img
+                        id="live-preview-img"
+                        src={getAssetUrl('template', activeTemplate)}
+                        alt="Layout Preview"
+                        className="live-template-preview-img"
+                        onLoad={(e) => {
+                          const img = e.target;
+                          if (img.parentElement) {
+                            img.parentElement.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+                          }
+                          setImgDims({ width: img.naturalWidth || 1000, height: img.naturalHeight || 1000 });
+                          window.dispatchEvent(new Event('template-loaded'));
+                        }}
+                    />
+{/* Interactive slot controls: above the photo (z-1) and template frame (z-2).
+       Each control is positioned within its own slot box. */}
+                      <div className="live-slot-controls">
+                        {liveTemplateBoxes.map((box, idx) => {
+                          const hasPhoto = selectedPhotos[idx];
+                          if (!hasPhoto) return null;
+                          return (
+                            <div
+                              key={`controls-${idx}`}
+                              className="live-slot-controls-item"
+                              style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+                            >
+                              <button
+                                className="delete-photo-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeletePhoto(selectedPhotos[idx], e);
+                                }}
+                                title="Remove photo from this slot"
+                              >&times;</button>
+                              <span className="slot-badge">Slot {idx + 1}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
                       {(() => {
                          const texts = activeTemplateConfig.texts || [];
                          return texts.map((t, idx) => {
@@ -2377,7 +2539,8 @@ const handleSaveConfig = async () => {
                             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Switch to Admin Mode (?admin=true) or Developer Mode to customize.</p>
                           </>
                      )
-                   ) : null}
+                   ) : null
+}
                   <div className="config-section" style={{ marginTop: '20px', padding: 0, boxShadow: 'none', background: 'transparent' }}>
                       <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', marginBottom: '15px'}}>
                           <div style={{display:'flex', flexWrap:'wrap', gap:'6px', background:'var(--input-bg)', padding:'4px', borderRadius:'8px'}}>
@@ -3141,7 +3304,7 @@ const handleSaveConfig = async () => {
                           type="text"
                           value={cameraFolderPath}
                           onChange={(e) => setCameraFolderPath(e.target.value)}
-                          placeholder="e.g., C:\Users\YourName\Pictures\PhotoBooth"
+                          placeholder="e.g., C:\Users\YourName\Pictures\KOLOMPURE-PHOTOBOOTH"
                           disabled={isProcessing}
                         />
                         <button onClick={handleBrowseFolder} disabled={isProcessing} className="setting-btn">
@@ -3195,22 +3358,24 @@ const handleSaveConfig = async () => {
 
       {showFolderModal && (
         <div className="modal-overlay" onClick={() => setShowFolderModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ width: '80%', maxWidth: '600px', maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}>
-            <h2>Select Server Folder</h2>
-            <div style={{ padding: '10px', background: 'var(--input-bg)', borderRadius: '4px', marginBottom: '10px', wordBreak: 'break-all', color: 'var(--text-main)' }}>
+          <div className="modal-content folder-modal" onClick={(e) => e.stopPropagation()} style={{ width: '80%', maxWidth: '600px' }}>
+            <div className="folder-modal-header">
+              <h2>Select Server Folder</h2>
+            </div>
+            <div className="folder-modal-path">
               <strong>Current:</strong> {browsePath}
             </div>
-            <ul style={{ flex: 1, overflowY: 'auto', listStyleType: 'none', padding: 0, margin: '0 0 15px 0', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-              <li 
-                onClick={() => fetchDirectories(browsePath + '/..')}
+            <ul className="folder-modal-list">
+              <li
+                onClick={navigateFolderUp}
                 style={{ padding: '10px', cursor: 'pointer', borderBottom: '1px solid var(--border-color)', background: 'var(--item-bg)', color: 'var(--text-main)' }}
               >
                 <span style={{ marginRight: '8px' }}>📁</span> .. (Go Up)
               </li>
               {subDirs.map(dir => (
-                <li 
-                  key={dir} 
-                  onClick={() => fetchDirectories(browsePath + '/' + dir)}
+                <li
+                  key={dir}
+                  onClick={() => navigateFolderInto(dir)}
                   style={{ padding: '10px', cursor: 'pointer', borderBottom: '1px solid var(--border-color)', color: 'var(--text-main)' }}
                 >
                   <span style={{ marginRight: '8px' }}>📁</span> {dir}
@@ -3218,12 +3383,9 @@ const handleSaveConfig = async () => {
               ))}
               {subDirs.length === 0 && <li style={{ padding: '10px', color: 'var(--text-muted)' }}>No subfolders found.</li>}
             </ul>
-            <div className="actions" style={{ flexDirection: 'row', marginTop: 'auto', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-              <button onClick={() => setShowFolderModal(false)} className="secondary-btn">Cancel</button>
-              <button onClick={() => {
-                setCameraFolderPath(browsePath);
-                setShowFolderModal(false);
-              }} className="approve-btn">✅ Select This Folder</button>
+            <div className="folder-modal-actions">
+              <button onClick={() => setShowFolderModal(false)} className="secondary-btn folder-modal-btn">Cancel</button>
+              <button onClick={selectFolder} className="approve-btn folder-modal-btn">✅ Select This Folder</button>
             </div>
           </div>
         </div>
@@ -3232,7 +3394,7 @@ const handleSaveConfig = async () => {
       {showInstructions && (
         <div className="modal-overlay" onClick={() => setShowInstructions(false)}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '800px', maxHeight: '80vh', overflowY: 'auto' }}>
-            <h2>How to Use the Photo Booth System</h2>
+            <h2>How to Use the KOLOMPURE-PHOTOBOOTH System</h2>
             <ol style={{ paddingLeft: '20px' }}>
               <li>
                 <strong>System Setup (First Time):</strong>

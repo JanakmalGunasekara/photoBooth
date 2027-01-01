@@ -1,5 +1,5 @@
 /* ==========================================================================
-   PhotoBooth — macOS-inspired minimalist responsive design
+   KOLOMPURE-PHOTOBOOTH â€” macOS-inspired minimalist responsive design
    Soft neutral background, elevated cards, rounded corners, smooth transitions.
    Images are the hero; chrome is minimal.
    ========================================================================== */
@@ -102,7 +102,7 @@ button, input, select, textarea {
 }
 
 /* ==========================================================================
-   Dashboard shell — full viewport, no max-width constraint
+   Dashboard shell â€” full viewport, no max-width constraint
    ========================================================================== */
 .dashboard {
   display: flex;
@@ -121,7 +121,7 @@ button, input, select, textarea {
 }
 
 /* ==========================================================================
-   Header — slim, single row
+   Header â€” slim, single row
    ========================================================================== */
 .header {
   flex-shrink: 0;
@@ -263,7 +263,7 @@ button, input, select, textarea {
 }
 
 /* ==========================================================================
-   Main content — single-screen workspace
+   Main content â€” single-screen workspace
    ========================================================================== */
 .main-content {
   flex: 1;
@@ -301,7 +301,7 @@ button, input, select, textarea {
   overflow: hidden;
 }
 
-/* Left column — narrow vertical photo rail */
+/* Left column â€” narrow vertical photo rail */
 .photo-rail {
   flex: 0 0 140px;
   min-width: 140px;
@@ -413,7 +413,7 @@ button, input, select, textarea {
   text-align: center;
 }
 
-/* Center column — large photo preview */
+/* Center column â€” large photo preview */
 .photo-center {
   flex: 1;
   min-width: 0;
@@ -522,7 +522,7 @@ button, input, select, textarea {
   margin: 24px;
 }
 
-/* Right column — template panel */
+/* Right column â€” template panel */
 .template-panel {
   flex: 0 0 380px;
   min-width: 320px;
@@ -591,17 +591,26 @@ button, input, select, textarea {
 }
 
 .template-preview-wrap {
-  flex: 1;
-  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+}
+
+/* Stage is constrained to the wrap (never stretched, never scrollable) and
+   keeps the exact aspect-ratio of the rendered image so slot percentages map 1:1. */
+.live-template-stage {
   position: relative;
-  background: var(--pb-input-bg);
-  border: 1px solid var(--pb-border);
-  border-radius: var(--pb-radius-sm);
-  margin: 16px;
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  line-height: 0;
 }
 
 .live-proceed {
@@ -687,7 +696,7 @@ button, input, select, textarea {
 }
 
 /* ==========================================================================
-   Template Editor — compact sidebar + hero canvas
+   Template Editor â€” compact sidebar + hero canvas
    ========================================================================== */
 .editing-sidebar {
   position: relative;
@@ -893,33 +902,103 @@ button, input, select, textarea {
   box-shadow: var(--pb-shadow-md);
 }
 
-/* Live template preview elements (rendered in the right column) */
+/* Live template preview layers (top-to-bottom), all siblings inside .live-template-stage:
+     1 = slot photo (bottom, behind the frame)
+     2 = template PNG frame (clicks pass through)
+     3 = interactive slot controls (badge / remove button)
+     .live-template-slot-photo must be a direct sibling of the template img so its
+     z-index competes in the stage stacking context, not trapped by a parent box. */
 .live-template-preview-img {
-  display: block;
-  object-fit: contain;
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
   max-width: 100%;
   max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   border-radius: var(--pb-radius-xs);
   box-shadow: var(--pb-shadow-xl);
 }
 
-.live-template-box {
+/* Slot photo layer: sibling of the template img at z-index 1 (behind the frame).
+   The frame above has pointer-events: none, so drags reach this container. */
+.live-template-slot-photo {
   position: absolute;
+  z-index: 1;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: white;
-  font-weight: bold;
-  font-size: 1.2rem;
-  text-shadow: 1px 1px 2px black;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.live-template-slot-photo.is-dragging {
+  cursor: grabbing;
+}
+
+/* Slot highlight/outline for empty slots and (invisible when filled) â€” no stacking
+   context, so it never lifts the photo above the template. */
+.live-template-box {
+  position: absolute;
+  z-index: 1;
   box-sizing: border-box;
-  z-index: 5;
   border-radius: 2px;
-  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Slot controls layer: above photo (z-1) and template frame (z-2).
+   Each item is aligned to its slot box; badge sits bottom-right, Ã— top-left. */
+.live-slot-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.live-slot-controls-item {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.live-slot-controls-item .delete-photo-btn,
+.live-slot-controls-item .slot-badge {
+  pointer-events: auto;
+}
+
+/* Slot number badge: bottom-right inside the slot, never clipped. */
+.live-slot-controls-item .slot-badge {
+  position: absolute;
+  top: auto;
+  left: auto;
+  bottom: 6px;
+  right: 6px;
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: visible;
+  z-index: 3;
+}
+
+/* Red remove button: top-left inside the slot. */
+.live-slot-controls-item .delete-photo-btn {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 4;
 }
 
 /* ==========================================================================
-   Live — Photo Selection Screen (three-column workspace)
+   Live â€” Photo Selection Screen (three-column workspace)
    ========================================================================== */
 .live-view {
   width: 100%;
@@ -1047,14 +1126,51 @@ button, input, select, textarea {
 
 .final-panel-header {
   flex-shrink: 0;
+  height: auto;
+  max-height: none;
+  min-height: 0;
   padding: 16px;
   border-bottom: 1px solid var(--pb-border);
   background: var(--pb-card);
   overflow: visible;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.final-back-btn {
+  flex-shrink: 0;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--pb-border);
+  background: var(--pb-input-bg);
+  color: var(--pb-text);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--pb-transition-fast);
+}
+
+.final-back-btn:hover:not(:disabled) {
+  background: var(--pb-accent);
+  border-color: var(--pb-accent);
+  color: #1d1d1f;
+}
+
+.final-back-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .final-panel-header h2 {
+  flex-shrink: 0;
   margin: 0;
+  height: auto;
+  max-height: none;
+  overflow: visible;
   font-size: 1.25rem;
   font-weight: 600;
   letter-spacing: -0.3px;
@@ -1183,7 +1299,7 @@ button, input, select, textarea {
 }
 
 /* ==========================================================================
-   Settings / Template Management — vertically scrollable page layout
+   Settings / Template Management â€” vertically scrollable page layout
    ========================================================================== */
 .setup-container.editing-mode {
   display: flex;
@@ -1211,7 +1327,7 @@ button, input, select, textarea {
   flex-direction: column;
 }
 
-/* Settings page itself scrolls — no inner card scrollbars */
+/* Settings page itself scrolls â€” no inner card scrollbars */
 .settings-page {
   width: 100%;
   flex: 1;
@@ -1533,7 +1649,7 @@ input[type="file"]#default-template-upload {
 }
 
 /* ==========================================================================
-   Template Editor — compact sidebar + hero canvas
+   Template Editor â€” compact sidebar + hero canvas
    ========================================================================== */
 .editor-view {
   width: 100%;
@@ -2112,7 +2228,7 @@ input[type="range"]::-moz-range-thumb {
   justify-content: center;
 }
 
-/* Auth screens — keep minimal */
+/* Auth screens â€” keep minimal */
 .auth-container,
 .auth-card {
   background: var(--pb-bg);
@@ -2276,45 +2392,399 @@ input[type="range"]::-moz-range-thumb {
 .lut-range::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #2563eb; border: 2px solid #fff; cursor: pointer; }
 .lut-settings-row, .lut-settings { overflow: visible; }
 
-/* Auth sign-in/sign-up layout */
-.auth-container { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--pb-bg); padding: 24px; box-sizing: border-box; }
-.auth-card { display: flex; width: 100%; max-width: 1000px; min-height: 520px; background: var(--pb-card); border: 1px solid var(--pb-border); border-radius: var(--pb-radius); overflow: hidden; box-shadow: var(--pb-shadow-lg); }
-.auth-image-column { flex: 1 1 50%; min-width: 0; display: flex; align-items: center; justify-content: center; background: var(--pb-input-bg); overflow: hidden; }
-.auth-image-column img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.auth-form-column { flex: 0 0 420px; display: flex; align-items: center; justify-content: center; padding: 32px; box-sizing: border-box; }
-.auth-form-container { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 16px; }
-.auth-logo { width: 160px; max-width: 100%; height: auto; margin: 0 auto; display: block; }
-@media (max-width: 860px) { .auth-card { flex-direction: column; min-height: auto; } .auth-image-column { display: none; } .auth-form-column { flex: 1 1 auto; padding: 24px; } }
+/* ==========================================================================
+   Auth screens â€” sign in / create account
+   ========================================================================== */
+.auth-container {
+  min-height: 100vh;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--pb-bg);
+  padding: 24px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
 
-/* Auth form controls */
-.auth-form-container .header { text-align: left; font-size: 1.6rem; font-weight: 700; color: var(--pb-text); margin: 0 0 4px 0; letter-spacing: -0.3px; }
-.auth-form-container .input-group { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.auth-form-container .input-group > label { font-size: 0.85rem; font-weight: 600; color: var(--pb-text); }
-.auth-form-container .input-field { width: 100%; box-sizing: border-box; padding: 11px 14px; font-size: 0.95rem; border: 1px solid var(--pb-border); border-radius: 10px; background: var(--pb-input-bg); color: var(--pb-text); outline: none; transition: border-color .15s, box-shadow .15s; }
-.auth-form-container .input-field:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
-.auth-form-container .input-group:has(.input-field.password-with-toggle) .input-field { padding-right: 44px; }
-.auth-form-container .password-toggle-icon { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); cursor: pointer; font-size: 1rem; user-select: none; }
-.auth-form-container .input-group { position: relative; }
-.auth-form-container .forgot-password-link { align-self: flex-end; background: none; border: none; color: #2563eb; font-size: 0.85rem; cursor: pointer; padding: 0; }
-.auth-form-container .forgot-password-link:hover { text-decoration: underline; }
-.auth-form-container .button-group { width: 100%; }
-.auth-form-container .button-primary { width: 100%; padding: 12px 16px; font-size: 1rem; font-weight: 600; color: #fff; background: #2563eb; border: none; border-radius: 10px; cursor: pointer; transition: background .15s; }
-.auth-form-container .button-primary:hover:not(:disabled) { background: #1d4ed8; }
-.auth-form-container .button-primary:disabled { opacity: .6; cursor: not-allowed; }
-.auth-form-container .toggle-auth { text-align: center; font-size: 0.9rem; color: var(--pb-text); margin: 4px 0 0 0; }
-.auth-form-container .toggle-auth span { color: #2563eb; font-weight: 600; cursor: pointer; }
-.auth-form-container .toggle-auth span:hover { text-decoration: underline; }
-.auth-card { min-height: min(620px, 100vh); }
-.auth-container { padding: 16px; }
+.auth-card {
+  display: flex;
+  width: 100%;
+  max-width: 1000px;
+  min-height: 600px;
+  max-height: calc(100vh - 48px);
+  background: var(--pb-card);
+  border: 1px solid var(--pb-border);
+  border-radius: var(--pb-radius);
+  overflow: hidden;
+  box-shadow: var(--pb-shadow-lg);
+}
 
-/* Auth polish */
-.auth-form-container .header { background: none !important; border: none !important; box-shadow: none !important; text-align: center; font-size: 1.75rem; font-weight: 700; color: #0f172a !important; margin: 0 0 18px 0; padding: 0; letter-spacing: -0.4px; }
-[data-theme='dark'] .auth-form-container .header { color: #f9fafb !important; }
-.auth-form-container .input-group > label { text-align: left; display: block; margin-bottom: 6px; font-weight: 500; font-size: 0.9rem; color: var(--pb-text); }
-.auth-form-container .forgot-password-link { display: block; text-align: right; align-self: flex-end; background: none; border: none; color: #2563eb; font-size: 0.85rem; cursor: pointer; margin: -6px 0 16px 0; padding: 0; }
-.auth-form-container .forgot-password-link:hover { text-decoration: underline; }
-.auth-form-container .password-toggle-icon { position: absolute; top: 50%; transform: translateY(-50%); right: 12px; background: transparent; border: none; box-shadow: none; cursor: pointer; font-size: 1rem; user-select: none; color: var(--pb-text); }
-.auth-message { padding: 10px 14px; border-radius: 10px; font-size: 0.9rem; line-height: 1.4; margin: 0 0 8px 0; width: 100%; box-sizing: border-box; }
-.auth-message--success { background: #dcfce7; border: 1px solid #86efac; color: #166534; }
-.auth-message--error { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; }
-.auth-card { border: 1px solid var(--pb-border); box-shadow: var(--pb-shadow-lg); }
+.auth-card--single {
+  max-width: 520px;
+  min-height: auto;
+}
+
+.auth-image-column {
+  flex: 1 1 50%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--pb-input-bg);
+  overflow: hidden;
+}
+
+.auth-image-column img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.auth-form-column {
+  flex: 0 1 55%;
+  min-width: 0;
+  height: 100%;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 1.5rem 2.5rem;
+  box-sizing: border-box;
+  background: var(--pb-card);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(107, 114, 128, 0.4) transparent;
+}
+
+.auth-form-column::-webkit-scrollbar {
+  width: 8px;
+}
+
+.auth-form-column::-webkit-scrollbar-thumb {
+  background: rgba(107, 114, 128, 0.4);
+  border-radius: 999px;
+}
+
+.auth-form-column::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.auth-form-container {
+  width: 100%;
+  max-width: 440px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.auth-logo {
+  display: block;
+  width: 100%;
+  max-width: 200px;
+  height: auto;
+  margin: 0 auto 1rem auto;
+}
+
+.auth-title {
+  margin: 0 0 1rem 0;
+  font-size: 1.85rem;
+  font-weight: 700;
+  color: #111827;
+  text-align: left;
+  letter-spacing: -0.3px;
+}
+
+[data-theme='dark'] .auth-title {
+  color: #f9fafb;
+}
+
+.auth-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.auth-form .input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 1rem;
+  width: 100%;
+}
+
+.auth-form .input-group > label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #374151;
+  text-align: left;
+}
+
+[data-theme='dark'] .auth-form .input-group > label {
+  color: #d1d5db;
+}
+
+.auth-form .input-field {
+  width: 100%;
+  box-sizing: border-box;
+  height: 42px;
+  padding: 0 1rem;
+  font-size: 0.95rem;
+  font-family: inherit;
+  color: var(--pb-text);
+  background: #f9fafb;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+}
+
+.auth-form .input-field::placeholder {
+  color: var(--pb-text-tertiary);
+}
+
+.auth-form .input-field:focus {
+  background: var(--pb-card);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.auth-form .password-field {
+  position: relative;
+  width: 100%;
+}
+
+.auth-form .password-field .password-input {
+  padding-right: 3rem;
+}
+
+.auth-form .password-toggle-icon {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #6b7280;
+  cursor: pointer;
+}
+
+.auth-form .password-toggle-icon:hover {
+  color: #374151;
+}
+
+.auth-form .password-toggle-icon:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.auth-form .password-toggle-icon svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.form-footer-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: -0.25rem 0 1rem 0;
+}
+
+.auth-form .forgot-password-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 0.85rem;
+  color: #2563eb;
+  cursor: pointer;
+  text-align: right;
+}
+
+.auth-form .forgot-password-link:hover {
+  text-decoration: underline;
+}
+
+.auth-form .forgot-password-link:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-form .button-group {
+  width: 100%;
+  margin-top: 1rem;
+}
+
+.auth-form .button-primary {
+  width: 100%;
+  height: 46px;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 600;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.auth-form .button-primary:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
+
+.auth-form .button-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-form .toggle-auth {
+  text-align: center;
+  font-size: 0.9rem;
+  color: #4b5563;
+  margin: 0.9rem 0 0 0;
+}
+
+.auth-form .toggle-auth .auth-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: #2563eb;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-form .toggle-auth .auth-link:hover {
+  text-decoration: underline;
+}
+
+.auth-message {
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  margin: 0 0 1rem 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.auth-message--success {
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  color: #166534;
+}
+
+.auth-message--error {
+  background: #fee2e2;
+  border: 1px solid #fca5a5;
+  color: #991b1b;
+}
+
+@media (max-height: 800px) and (min-width: 861px) {
+  .auth-form-column {
+    padding: 1.25rem 2.25rem;
+  }
+
+  .auth-logo {
+    max-width: 180px;
+    margin-bottom: 0.85rem;
+  }
+
+  .auth-title {
+    margin-bottom: 0.85rem;
+  }
+
+  .auth-form .input-group {
+    margin-bottom: 0.85rem;
+  }
+}
+
+@media (max-width: 860px) {
+  .auth-card {
+    flex-direction: column;
+    min-height: auto;
+  }
+
+  .auth-image-column {
+    display: none;
+  }
+
+  .auth-form-column {
+    flex: 1 1 auto;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 24px;
+  }
+
+  .auth-form-container {
+    margin: 0;
+    justify-content: flex-start;
+  }
+
+  .auth-logo {
+    margin-bottom: 1rem;
+  }
+}
+/* ==========================================================================
+   Select Server Folder modal — flex column, only list scrolls
+   ========================================================================== */
+.folder-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 80vh;
+  overflow: hidden;
+  padding: 20px;
+}
+.folder-modal-header {
+  flex: 0 0 auto;
+  overflow: visible;
+  height: auto;
+  margin-bottom: 8px;
+}
+.folder-modal-header h2 {
+  flex: 0 0 auto;
+  overflow: visible;
+  white-space: nowrap;
+  height: auto;
+  margin: 0;
+}
+.folder-modal-path {
+  flex: 0 0 auto;
+  overflow: visible;
+  height: auto;
+  word-break: break-all;
+  margin-bottom: 10px;
+}
+.folder-modal-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-modal-actions {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 12px;
+  overflow: visible;
+}
+.folder-modal-btn {
+  overflow: visible;
+  white-space: nowrap;
+  height: auto;
+  min-height: 36px;
+  padding: 8px 16px;
+  line-height: 1.2;
+  flex-shrink: 0;
+}

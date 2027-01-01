@@ -630,22 +630,26 @@ app.get('/api/browse-folder', (req, res) => {
 
 // --- NEW: GET endpoint to list directories for web-based folder browser ---
 app.get('/api/directories', (req, res) => {
-    let targetDir = req.query.dir || os.homedir();
-    
+    let targetDir;
     try {
-        // Fallback to homedir if the requested dir doesn't exist
-        if (!fs.existsSync(targetDir)) {
+        targetDir = path.resolve(req.query.dir || os.homedir());
+        if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
             targetDir = os.homedir();
         }
-        
+        targetDir = path.resolve(targetDir);
+    } catch (err) {
+        targetDir = os.homedir();
+    }
+
+    try {
         const items = fs.readdirSync(targetDir, { withFileTypes: true });
         // Get only directories, hide hidden folders (starting with .)
         const directories = items
             .filter(item => item.isDirectory() && !item.name.startsWith('.'))
             .map(item => item.name);
-            
+
         const parentDir = path.resolve(targetDir, '..');
-        res.json({ currentDir: targetDir, directories, parentDir });
+        res.json({ currentDir: path.resolve(targetDir), directories, parentDir: path.resolve(parentDir) });
     } catch (err) {
         res.status(500).json({ error: 'Failed to read directory: ' + err.message });
     }
@@ -871,6 +875,67 @@ app.post('/api/merge', async (req, res) => {
     }
 });
 
+const buildEmailContent = () => {
+    const subject = 'Your Photo from KolomPure Photobooth';
+
+    const text = [
+        'Hi there! Thank you for stopping by the KolomPure Photobooth. Your photo is ready—attached to this email for you to keep and share.',
+        '',
+        'We hope you had a great time! Feel free to share your moment.',
+        '',
+        '© 2027 KolomPure Photobooth'
+    ].join('\n');
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="x-apple-disable-message-reformatting">
+  <title>Your Photo from KolomPure Photobooth</title>
+</head>
+<body style="margin:0; padding:0; background-color:#f4f1ec; font-family:Arial, Helvetica, sans-serif; color:#2f2f2f;">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color:#f4f1ec; padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px; width:100%; background-color:#ffffff; border-radius:16px; overflow:hidden;">
+          <tr>
+            <td align="center" style="background-color:#f7f0e6; padding:28px 24px 24px 24px; border-top-left-radius:16px; border-top-right-radius:16px;">
+              <div style="font-size:22px; line-height:1.3; font-weight:bold; color:#2f2f2f; letter-spacing:0.2px;">KolomPure Photobooth</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px 28px 20px 28px;">
+              <p style="margin:0 0 20px 0; font-size:16px; line-height:1.6; color:#333333; text-align:center;">Hi there! Thank you for stopping by the KolomPure Photobooth. Your photo is ready—attached to this email for you to keep and share.</p>
+              <p style="margin:0; font-size:14px; line-height:1.6; color:#5b5b5b; text-align:center;">Your photo is attached to this email.</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 28px 28px 28px;">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color:#fbf8f3; border-radius:12px;">
+                <tr>
+                  <td style="padding:20px 24px; font-size:14px; line-height:1.6; color:#5b5b5b; text-align:center;">
+                    We hope you had a great time! Feel free to share your moment.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:0 28px 28px 28px; font-size:12px; line-height:1.6; color:#8a8a8a;">
+              © 2027 KolomPure Photobooth
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    return { subject, text, html };
+  };
+
 // --- NEW: POST endpoint for Emailing the image ---
 app.post('/api/email', async (req, res) => {
     const { guestPhotoNames, templateName, positions, emailAddress } = req.body;
@@ -918,11 +983,14 @@ app.post('/api/email', async (req, res) => {
             }
         });
 
+        const emailContent = buildEmailContent();
+
         const mailOptions = {
-            from: `"Photo Booth" <${EMAIL_USER}>`,
+            from: `"KolomPure Photobooth" <${EMAIL_USER}>`,
             to: emailAddress,
-            subject: 'Your Photo Booth Picture!',
-            text: 'Thank you for using our photo booth! Please find your picture attached.',
+            subject: emailContent.subject,
+            text: emailContent.text,
+            html: emailContent.html,
             attachments: [{ filename: path.basename(outputPath), path: outputPath }]
         };
 

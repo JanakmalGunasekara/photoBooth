@@ -3,9 +3,40 @@ import { supabase, supabaseConfigError, getRedirectUrl } from './supabaseClient'
 import { getAuthErrorMessage, validateEmail, validatePassword } from './authErrors';
 import signinImage from './assets/signin.png';
 import signupImage from './assets/signup.png';
-import photoboothLogo from './assets/photoboothlogo.png';
+import photoboothLogo from './assets/Logo.png';
 
 const EMPTY_FORM = { name: '', email: '', password: '', confirmPassword: '' };
+
+const EyeIcon = ({ off }) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    fill="none"
+    viewBox="0 0 24 24"
+    stroke-width="1.5"
+    stroke="currentColor"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {off ? (
+      <>
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M3 3l18 18M10.6 6.2A9.6 9.6 0 0 1 12 6c5.4 0 9 4 9 4a17 17 0 0 1-2.9 3.7M6.2 6.5A16.9 16.9 0 0 0 5 10c0 2 .8 3.7 2 4.9M9.9 9.9a3 3 0 0 0 4.2 4.2"
+        />
+      </>
+    ) : (
+      <>
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"
+        />
+        <circle cx="12" cy="12" r="3.2" />
+      </>
+    )}
+  </svg>
+);
 
 export default function Auth() {
   const [loading, setLoading] = useState(false);
@@ -61,9 +92,6 @@ export default function Auth() {
         const { data, error } = await supabase.auth.signInWithPassword({ email, password: form.password });
         if (error) throw error;
 
-        // A session is normally established synchronously here and App.jsx
-        // swaps the view. If it is somehow missing, keep the user informed
-        // rather than leaving them on a dead form.
         if (!data.session) {
           setMessage({ type: 'error', text: 'Sign in did not complete. Please try again.' });
         }
@@ -76,7 +104,6 @@ export default function Auth() {
         if (error) throw error;
 
         if (data.session) {
-          // Email confirmation is disabled on the project: the user is already in.
           setMessage({ type: 'success', text: 'Account created. Signing you in...' });
         } else {
           setIsLogin(true);
@@ -130,11 +157,11 @@ export default function Auth() {
   if (supabaseConfigError) {
     return (
       <div className="auth-container">
-        <div className="auth-card" style={{ flexDirection: 'column', maxWidth: '520px', minHeight: 'auto' }}>
+        <div className="auth-card auth-card--single">
           <div className="auth-form-column">
             <div className="auth-form-container">
-              <img src={photoboothLogo} alt="Photo Booth Logo" className="auth-logo" />
-              <h1 className="header">Setup required</h1>
+              <img src={photoboothLogo} alt="KOLOMPURE-PHOTOBOOTH Logo" className="auth-logo" />
+              <h1 className="auth-title">Setup required</h1>
               <p className="auth-message">{supabaseConfigError}</p>
             </div>
           </div>
@@ -143,110 +170,142 @@ export default function Auth() {
     );
   }
 
+  const inputClass = 'input-field';
+  const showConfirm = !isLogin;
+
   return (
     <div className="auth-container">
       <div className="auth-card">
         <div className="auth-image-column">
-          <img src={isLogin ? signinImage : signupImage} alt={isLogin ? 'Sign In illustration' : 'Sign Up illustration'} />
+          <img
+            src={isLogin ? signinImage : signupImage}
+            alt={isLogin ? 'Sign In illustration' : 'Sign Up illustration'}
+          />
         </div>
         <div className="auth-form-column">
           <div className="auth-form-container">
-            <img src={photoboothLogo} alt="Photo Booth Logo" className="auth-logo" />
-             <h1 className="header">{isLogin ? 'Login' : 'Create Account'}</h1>
+            <img src={photoboothLogo} alt="KOLOMPURE-PHOTOBOOTH Logo" className="auth-logo" />
+            <h1 className="auth-title">{isLogin ? 'Login' : 'Create Account'}</h1>
 
             {message && (
-              <p className={`auth-message auth-message--${message.type}`} role={message.type === 'error' ? 'alert' : 'status'}>
+              <p
+                className={`auth-message auth-message--${message.type}`}
+                role={message.type === 'error' ? 'alert' : 'status'}
+              >
                 {message.text}
               </p>
             )}
-            <form onSubmit={handleAuth} noValidate>
-              {!isLogin && (
+
+            <form className="auth-form" onSubmit={handleAuth} noValidate>
+              {showConfirm && (
                 <div className="input-group">
                   <label htmlFor="name">Full Name</label>
                   <input
                     id="name"
-                    className="input-field"
+                    className={inputClass}
                     type="text"
                     placeholder="e.g., John Doe"
                     value={form.name}
-                    required={true}
+                    required
                     autoComplete="name"
                     onChange={updateField('name')}
                   />
                 </div>
               )}
+
               <div className="input-group">
                 <label htmlFor="email">Email</label>
                 <input
                   id="email"
-                  className="input-field"
+                  className={inputClass}
                   type="email"
                   placeholder="your@email.com"
                   value={form.email}
-                  required={true}
+                  required
                   autoComplete="email"
                   onChange={updateField('email')}
                 />
               </div>
+
               <div className="input-group">
                 <label htmlFor="password">Password</label>
-                <input
-                  id="password"
-                  className="input-field"
-                  type={showPassword ? 'text' : 'password'}
-                  placeholder={isLogin ? 'Your password' : 'Your password (min. 6 characters)'}
-                  value={form.password}
-                  required={true}
-                  autoComplete={isLogin ? 'current-password' : 'new-password'}
-                  onChange={updateField('password')}
-                />
-                <span
-                  className="password-toggle-icon"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setShowPassword((prev) => !prev);
-                    }
-                  }}
-                >
-                  {showPassword ? '🙈' : '👁️'}
-                </span>
+                <div className="password-field">
+                  <input
+                    id="password"
+                    className={`${inputClass} password-input`}
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder={isLogin ? 'Your password' : 'Your password (min. 6 characters)'}
+                    value={form.password}
+                    required
+                    autoComplete={isLogin ? 'current-password' : 'new-password'}
+                    onChange={updateField('password')}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-icon"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
+                    tabIndex={0}
+                  >
+                    <EyeIcon off={showPassword} />
+                  </button>
+                </div>
               </div>
-              {!isLogin && (
+
+              {showConfirm && (
                 <div className="input-group">
                   <label htmlFor="confirm-password">Confirm Password</label>
-                  <input
-                    id="confirm-password"
-                    className="input-field"
-                    type={showPassword ? 'text' : 'password'}
-                    placeholder="Your password"
-                    value={form.confirmPassword}
-                    required={true}
-                    autoComplete="new-password"
-                    onChange={updateField('confirmPassword')}
-                  />
+                  <div className="password-field">
+                    <input
+                      id="confirm-password"
+                      className={`${inputClass} password-input`}
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder="Your password"
+                      value={form.confirmPassword}
+                      required
+                      autoComplete="new-password"
+                      onChange={updateField('confirmPassword')}
+                    />
+                    <button
+                      type="button"
+                      className="password-toggle-icon"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      tabIndex={0}
+                    >
+                      <EyeIcon off={showPassword} />
+                    </button>
+                  </div>
                 </div>
               )}
+
               {isLogin && (
-                <button type="button" className="forgot-password-link" onClick={handlePasswordReset} disabled={loading}>
-                  Forgot Password?
-                </button>
+                <div className="form-footer-row">
+                  <button
+                    type="button"
+                    className="forgot-password-link"
+                    onClick={handlePasswordReset}
+                    disabled={loading}
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
               )}
+
               <div className="button-group">
                 <button className="button-primary" type="submit" disabled={loading}>
-                  <span>{loading ? 'Loading...' : isLogin ? 'Sign In' : 'Sign Up'}</span>
+                  {loading ? 'Loading...' : isLogin ? 'Sign In' : 'Sign Up'}
                 </button>
               </div>
             </form>
+
             <p className="toggle-auth">
               {isLogin ? "Don't have an account? " : 'Already have an account? '}
-              <span onClick={switchMode} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && switchMode()}>
+              <button type="button" className="auth-link" onClick={switchMode}>
                 {isLogin ? 'Sign Up' : 'Login'}
-              </span>
+              </button>
             </p>
           </div>
         </div>
